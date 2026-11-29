@@ -1,0 +1,16 @@
+# /etc/systemd/system/musicstand.service  (if you'd rather not use Docker)
+# sudo useradd --system --home /var/lib/musicstand musicstand && sudo mkdir -p /var/lib/musicstand && sudo chown musicstand /var/lib/musicstand
+# sudo systemctl daemon-reload && sudo systemctl enable --now musicstand
+[Unit]
+Description=MusicStand sheet music server
+After=network.target
+
+[Service]
+User=musicstand
+WorkingDirectory=/var/www/musicstand
+Environment=PORT=8090 HOST=127.0.0.1 DATA_DIR=/var/lib/musicstand
+ExecStart=/usr/bin/node /var/www/musicstand/server/server.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

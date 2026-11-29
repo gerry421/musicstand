@@ -1,0 +1,175 @@
+// Settings: page turning + pedal, account, people (admin), sync, storage.
+import { settings, setSetting, keyLabel, DEFAULTS } from './settings.js';
+import { api, profileKey } from './api.js';
+import { syncNow, lastStatus } from './sync.js';
+import * as store from './store.js';
+import { el, icon, modal, ask, confirmBox, toast } from './ui.js';
+
+function seg(options, value, onChange) {
+  const wrap = el('div', { class: 'seg', role: 'radiogroup' });
+  for (const o of options) {
+    const b = el('button', { class: 'seg-b' + (o.value === value ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(o.value === value) }, o.label);
+    b.addEventListener('click', () => {
+      wrap.querySelectorAll('.seg-b').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-checked', 'false'); });
+      b.classList.add('on'); b.setAttribute('aria-checked', 'true');
+      onChange(o.value);
+    });
+    wrap.append(b);
+  }
+  return wrap;
+}
+function toggle(label, key, after) {
+  const b = el('button', { class: 'toggle' + (settings()[key] ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(!!settings()[key]) }, el('span', { class: 'knob' }));
+  b.addEventListener('click', () => {
+    setSetting(key, !settings()[key]);
+    b.classList.toggle('on', settings()[key]);
+    b.setAttribute('aria-checked', String(settings()[key]));
+    after && after();
+  });
+  return el('div', { class: 'row' }, el('span', {}, label), b);
+}
+const section = (title, ...kids) => el('section', { class: 'set-sec' }, el('h3', {}, title), ...kids);
+
+// Wait for one key press from the pedal.
+function learnKey(prompt) {
+  return new Promise((resolve) => {
+    const onKey = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      document.removeEventListener('keydown', onKey, true);
+      back._close(e.key && e.key !== 'Unidentified' ? e.key : e.code);
+    };
+    const p = modal({
+      title: prompt,
+      body: el('p', {}, 'Press the pedal now. (Make sure the pedal is paired in Bluetooth settings.)'),
+      buttons: [{ label: 'Cancel', class: 'secondary', value: null }],
+    });
+    const all = document.querySelectorAll('.modal-back');
+    const back = all[all.length - 1];
+    document.addEventListener('keydown', onKey, true);
+    p.then((v) => { document.removeEventListener('keydown', onKey, true); resolve(v); });
+  });
+}
+
+export async function openSettings({ session, version, onSignOut, onSwitch, refresh }) {
+  const s = settings();
+  const body = el('div', { class: 'settings' });
+
+  // ---- page turning ----
+  const keysLine = el('div', { class: 'keys' });
+  const drawKeys = () => {
+    keysLine.replaceChildren(
+      el('div', {}, el('b', {}, 'Next page: '), settings().keysNext.map(keyLabel).join(', ')),
+      el('div', {}, el('b', {}, 'Previous page: '), settings().keysPrev.map(keyLabel).join(', ')));
+  };
+  drawKeys();
+  const learn = el('button', { class: 'mbtn', type: 'button' }, icon('pedal'), ' Set up my pedal');
+  learn.addEventListener('click', async () => {
+    const n = await learnKey('Press the pedal for NEXT page');
+    if (!n) return;
+    const p = await learnKey('Now press the pedal for PREVIOUS page');
+    const next = [n, ...settings().keysNext.filter((k) => k !== n && k !== p)];
+    const prev = p ? [p, ...settings().keysPrev.filter((k) => k !== p && k !== n)] : settings().keysPrev.filter((k) => k !== n);
+    setSetting('keysNext', next); setSetting('keysPrev', prev);
+    drawKeys();
+    toast('Pedal set up');
+  });
+  const resetKeys = el('button', { class: 'mbtn secondary', type: 'button' }, 'Reset keys');
+  resetKeys.addEventListener('click', () => { setSetting('keysNext', DEFAULTS.keysNext); setSetting('keysPrev', DEFAULTS.keysPrev); drawKeys(); });
+
+  body.append(section('Turning pages',
+    el('p', { class: 'hint' }, 'The edge buttons and a Bluetooth pedal always work. Choose what touching the music does:'),
+    seg([
+      { label: 'Taps & swipes', value: 'both' }, { label: 'Taps only', value: 'tap' },
+      { label: 'Swipes only', value: 'swipe' }, { label: 'Neither', value: 'none' },
+    ], s.turnMode, (v) => setSetting('turnMode', v)),
+    el('p', { class: 'hint' }, 'Tap the left third of the music to go back, the right third to go forward. Swipe left for the next page.'),
+    el('div', { class: 'row' }, el('span', {}, 'With two pages showing, turn by'),
+      seg([{ label: 'Two pages', value: 'view' }, { label: 'One page', value: 'one' }], s.turnStep, (v) => setSetting('turnStep', v))),
+    el('h4', {}, 'Foot pedal'),
+    keysLine,
+    el('div', { class: 'btn-row' }, learn, resetKeys),
+  ));
+
+  body.append(section('Display & markings',
+    toggle('Trim white margins (bigger music)', 'trim', refresh),
+    toggle('Night mode (light notes on dark)', 'nightMode', () => document.querySelector('.viewer')?.classList.toggle('night', settings().nightMode)),
+    toggle('Fingers draw when marking up (turns off automatically when an Apple Pencil is used)', 'fingerDraw'),
+  ));
+
+  // ---- account ----
+  if (session.local) {
+    const b = el('button', { class: 'mbtn', type: 'button' }, 'Sign in to an account');
+    b.addEventListener('click', () => { back()._close(); onSwitch(); });
+    body.append(section('Account', el('p', {}, 'You’re using MusicStand on this device only. Sign in to keep your music on the server and use it on other devices.'), b));
+  } else {
+    const st = el('div', { class: 'hint' }, `Sync: ${lastStatus.state}${lastStatus.msg ? ' — ' + lastStatus.msg : ''}`);
+    const syncB = el('button', { class: 'mbtn', type: 'button' }, icon('sync'), ' Sync now');
+    syncB.addEventListener('click', async () => { st.textContent = 'Syncing…'; await syncNow(); st.textContent = `Sync: ${lastStatus.state}${lastStatus.msg ? ' — ' + lastStatus.msg : ''}`; });
+    const pw = el('button', { class: 'mbtn', type: 'button' }, icon('key'), ' Change my password');
+    pw.addEventListener('click', async () => {
+      const oldp = await ask('Current password', '', { type: 'password' }); if (oldp == null) return;
+      const newp = await ask('New password (at least 6 characters)', '', { type: 'password' }); if (!newp) return;
+      try { await api('/api/me/password', { method: 'POST', body: { old: oldp, new: newp } }); toast('Password changed'); }
+      catch (e) { toast(e.message); }
+    });
+    const sw = el('button', { class: 'mbtn', type: 'button' }, icon('users'), ' Switch person');
+    sw.addEventListener('click', () => { back()._close(); onSwitch(); });
+    const so = el('button', { class: 'mbtn danger', type: 'button' }, icon('logout'), ' Sign out');
+    so.addEventListener('click', async () => {
+      const wipe = await confirmBox('Sign out', 'Also remove your downloaded music from this device? (It stays safe on the server.)', 'Remove from device', true);
+      if (wipe) await store.deleteStore(profileKey(session));
+      back()._close(); onSignOut();
+    });
+    body.append(section('Account',
+      el('p', {}, `Signed in as `, el('b', {}, session.user.display || session.user.username), session.user.admin ? ' (administrator)' : '', ` on ${new URL(session.server || location.origin).host}`),
+      st,
+      el('div', { class: 'btn-row' }, syncB, pw),
+      el('div', { class: 'btn-row' }, sw, so)));
+
+    if (session.user.admin) body.append(await peopleSection(session));
+  }
+
+  // ---- storage ----
+  if (navigator.storage && navigator.storage.estimate) {
+    const est = await navigator.storage.estimate().catch(() => null);
+    if (est) body.append(section('This device', el('p', { class: 'hint' }, `Using ${(est.usage / 1e6).toFixed(0)} MB of storage for music on this device. MusicStand ${version}.`)));
+  }
+
+  const back = () => document.querySelector('.modal-back');
+  await modal({ title: 'Settings', body, wide: true, buttons: [{ label: 'Done', class: 'primary' }] });
+  refresh && refresh();
+}
+
+async function peopleSection(session) {
+  const box = el('div', { class: 'people-admin' });
+  const draw = async () => {
+    let users = [];
+    try { users = (await api('/api/users')).users; } catch (e) { box.replaceChildren(el('p', { class: 'hint' }, 'Can’t load people while offline.')); return; }
+    box.replaceChildren();
+    for (const u of users) {
+      const reset = el('button', { class: 'mini', type: 'button', 'aria-label': 'Reset password for ' + u.username }, icon('key'));
+      reset.addEventListener('click', async () => {
+        const p = await ask(`New password for ${u.display || u.username}`, '', { type: 'password' });
+        if (!p) return;
+        try { await api(`/api/users/${u.id}/password`, { method: 'POST', body: { password: p } }); toast('Password reset'); } catch (e) { toast(e.message); }
+      });
+      const del = el('button', { class: 'mini danger', type: 'button', 'aria-label': 'Remove ' + u.username }, icon('trash'));
+      del.disabled = u.username === session.user.username;
+      del.addEventListener('click', async () => {
+        if (!(await confirmBox(`Remove ${u.display || u.username}?`, 'Their account and all of their music on the server will be deleted.', 'Remove', true))) return;
+        try { await api(`/api/users/${u.id}`, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message); }
+      });
+      box.append(el('div', { class: 'row person-row' }, el('span', {}, icon('user'), ' ', u.display || u.username, u.admin ? ' (admin)' : '', u.display && u.display !== u.username ? el('span', { class: 'hint' }, ` · signs in as “${u.username}”`) : null), el('span', {}, reset, del)));
+    }
+  };
+  const add = el('button', { class: 'mbtn', type: 'button' }, icon('plus'), ' Add a person');
+  add.addEventListener('click', async () => {
+    const name = await ask('Their sign-in name', '', { placeholder: 'e.g. philomena' }); if (!name) return;
+    const display = await ask('Name to show', name.charAt(0).toUpperCase() + name.slice(1)); if (display == null) return;
+    const pass = await ask(`Password for ${display}`, '', { type: 'password' }); if (!pass) return;
+    try { await api('/api/users', { method: 'POST', body: { username: name.trim(), display: display.trim(), password: pass, admin: false } }); toast(`${display} added`); draw(); }
+    catch (e) { toast(e.message); }
+  });
+  await draw();
+  return section('People', el('p', { class: 'hint' }, 'Everyone gets their own library and markings. They can sign in on the iPad, a Chromebook, or any browser.'), box, add);
+}

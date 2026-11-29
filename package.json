@@ -1,0 +1,21 @@
+{
+  "name": "musicstand",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted sheet music reader for iPad and Chromebook: PDFs, scanning, Apple Pencil markings, pedal page turns, accounts and sync.",
+  "scripts": {
+    "start": "node server/server.js",
+    "vendor": "sh tools/update-vendor.sh"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@tonejs/midi": "^2.0.28",
+    "esbuild": "^0.28.2",
+    "lucide-static": "^1.84.0",
+    "opensheetmusicdisplay": "^3.0.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.10.38"
+  }
+}

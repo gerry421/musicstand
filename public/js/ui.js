@@ -1,0 +1,162 @@
+// Small DOM + dialog helpers. All dialogs anchor their buttons to the screen edges
+// so they can be reached with thumbs while holding the iPad.
+import { ICONS } from './icons.js';
+
+export function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(n.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (k === 'html') n.innerHTML = v;
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return n;
+}
+
+export function icon(name) {
+  const s = el('span', { class: 'ic', 'aria-hidden': 'true' });
+  s.innerHTML = ICONS[name] || '';
+  return s;
+}
+
+// A big rail button: icon + short label.
+export function railBtn(iconName, label, onclick, extra = {}) {
+  const b = el('button', { class: 'rbtn ' + (extra.class || ''), title: label, 'aria-label': label, type: 'button' },
+    icon(iconName), el('span', { class: 'lbl' }, label));
+  if (onclick) b.addEventListener('click', (e) => { e.stopPropagation(); onclick(e, b); });
+  if (extra.id) b.id = extra.id;
+  return b;
+}
+
+let toastTimer;
+export function toast(msg, ms = 2600) {
+  let t = document.getElementById('toast');
+  if (!t) { t = el('div', { id: 'toast', role: 'status' }); document.body.append(t); }
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// Modal sheet. Buttons sit along the bottom corners (left = cancel, right = OK)
+// which are the easiest places to reach.
+export function modal({ title, body, buttons = [], onClose, wide = false }) {
+  return new Promise((resolve) => {
+    const back = el('div', { class: 'modal-back' });
+    const box = el('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' });
+    const close = (val) => { back.remove(); onClose && onClose(val); resolve(val); };
+    if (title) box.append(el('h2', {}, title));
+    if (body) box.append(el('div', { class: 'modal-body' }, body));
+    const bar = el('div', { class: 'modal-buttons' });
+    for (const b of buttons) {
+      const btn = el('button', { class: 'mbtn ' + (b.class || ''), type: 'button' }, b.label);
+      btn.addEventListener('click', async () => {
+        if (b.action) { const r = await b.action(); if (r === false) return; close(r === undefined ? b.value : r); }
+        else close(b.value);
+      });
+      bar.append(btn);
+    }
+    if (buttons.length) box.append(bar);
+    back.append(box);
+    back.addEventListener('click', (e) => { if (e.target === back) close(undefined); });
+    document.body.append(back);
+    const first = box.querySelector('input,select,textarea');
+    if (first) setTimeout(() => first.focus(), 50);
+    back._close = close;
+  });
+}
+
+export async function ask(title, defaultValue = '', { placeholder = '', okLabel = 'OK', type = 'text' } = {}) {
+  const input = el('input', { type, value: defaultValue, placeholder, class: 'field' });
+  let resolveVal;
+  const p = modal({
+    title, body: input,
+    buttons: [
+      { label: 'Cancel', value: null, class: 'secondary' },
+      { label: okLabel, class: 'primary', action: () => input.value },
+    ],
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); const b = input.closest('.modal').querySelector('.mbtn.primary'); b && b.click(); }
+  });
+  return p.then((v) => (v === undefined ? null : v));
+}
+
+export async function confirmBox(title, message, okLabel = 'OK', danger = false) {
+  const v = await modal({
+    title, body: el('p', {}, message),
+    buttons: [
+      { label: 'Cancel', value: false, class: 'secondary' },
+      { label: okLabel, value: true, class: danger ? 'danger' : 'primary' },
+    ],
+  });
+  return !!v;
+}
+
+// Choose from a list of big options.
+export async function choose(title, options) {
+  return modal({
+    title,
+    body: el('div', { class: 'choices' }, options.map((o) => {
+      const b = el('button', { class: 'choice', type: 'button' }, o.icon ? icon(o.icon) : null, el('span', {}, o.label));
+      b.addEventListener('click', () => { b.closest('.modal-back')._close(o.value); });
+      return b;
+    })),
+    buttons: [{ label: 'Cancel', value: undefined, class: 'secondary' }],
+  });
+}
+
+export function busy(msg) {
+  const b = el('div', { class: 'busy' }, el('div', { class: 'spinner' }), el('div', { class: 'busy-msg' }, msg || 'Working…'));
+  document.body.append(b);
+  return {
+    set(m) { b.querySelector('.busy-msg').textContent = m; },
+    done() { b.remove(); },
+  };
+}
+
+export function pickFiles({ accept = '', multiple = false, capture = null } = {}) {
+  return new Promise((resolve) => {
+    const inp = el('input', { type: 'file', accept, style: { display: 'none' } });
+    if (multiple) inp.multiple = true;
+    if (capture) inp.setAttribute('capture', capture);
+    inp.addEventListener('change', () => { resolve([...inp.files]); inp.remove(); });
+    // iOS never fires change on cancel; resolve empty when focus returns.
+    window.addEventListener('focus', () => setTimeout(() => { if (!inp.files.length) { resolve([]); inp.remove(); } }, 1500), { once: true });
+    document.body.append(inp);
+    inp.click();
+  });
+}
+
+export function uid() {
+  const a = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(a, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
+}
+
+export function fmtDate(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+export function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+export async function shareOrDownload(blob, filename) {
+  const file = new File([blob], filename, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPad|iPhone|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) {
+    try { await navigator.share({ files: [file], title: filename }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: filename });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
