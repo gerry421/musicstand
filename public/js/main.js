@@ -114,7 +114,8 @@ async function showLogin(message) {
       serverFirst ? serverBox : null,
       googleBtn,
       localBtn,
-      serverFirst ? null : serverBox)));
+      serverFirst ? null : serverBox,
+      el('a', { class: 'privacy-link', href: 'privacy.html' }, 'Privacy'))));
 }
 
 async function enter(s) {

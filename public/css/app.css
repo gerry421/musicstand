@@ -278,3 +278,5 @@ button:disabled { opacity: .35; cursor: default; }
 .server-box[open] > * + * { margin-top: 10px; }
 .server-box.main summary { font-size: 18px; color: var(--text); font-weight: 600; }
 .field-label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 14px; }
+
+.privacy-link { align-self: center; color: var(--muted); font-size: 14px; margin-top: 18px; }
