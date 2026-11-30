@@ -4,6 +4,7 @@ import { api, profileKey } from './api.js';
 import { syncNow, lastStatus } from './sync.js';
 import * as store from './store.js';
 import { el, icon, modal, ask, confirmBox, toast } from './ui.js';
+import { transferDialog } from './transfer.js';
 
 function seg(options, value, onChange) {
   const wrap = el('div', { class: 'seg', role: 'radiogroup' });
@@ -50,7 +51,7 @@ function learnKey(prompt) {
   });
 }
 
-export async function openSettings({ session, version, onSignOut, onSwitch, onReconnect, refresh }) {
+export async function openSettings({ session, version, onSignOut, onSwitch, onReconnect, refresh, people = [], onCopied }) {
   const s = settings();
   const body = el('div', { class: 'settings' });
   let leaving = false; // set when an action takes us away (sign out, switch…)
@@ -168,6 +169,15 @@ export async function openSettings({ session, version, onSignOut, onSwitch, onRe
     }
 
     if (session.mode !== 'drive' && session.user.admin) body.append(await peopleSection(session));
+  }
+
+  // ---- moving music between accounts ----
+  {
+    const cp = el('button', { class: 'mbtn', type: 'button' }, icon('copy'), ' Copy Music Between Accounts…');
+    cp.addEventListener('click', () => transferDialog({ session, people, onCopied }));
+    body.append(section('Other accounts',
+      el('p', {}, 'Copy your pieces, with their markings, folders and programs, to another account, or bring them in from one. It works between Google Drive, a MusicStand server and this device, in any direction.'),
+      el('div', { class: 'btn-row' }, cp)));
   }
 
   // ---- storage ----

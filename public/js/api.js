@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER, STATIC_HOSTS } from './config.js';
 // Talks to the MusicStand server (accounts + sync). The server is normally the same
 // site the app was loaded from; a different address can be set on the sign-in screen.
 
@@ -18,11 +19,12 @@ export function profileKey(s = getSession()) {
   return `${s.user.username}@${host}`;
 }
 
-// True when the app is served as static files only (GitHub Pages), with no server behind it.
-export const STATIC_HOST = /\.github\.io$/i.test(location.hostname);
+// True when the app is served as static files only (GitHub Pages, also under our
+// own domain), with no server behind it.
+export const STATIC_HOST = /\.github\.io$/i.test(location.hostname) || STATIC_HOSTS.includes(location.hostname);
 
 export function defaultServer() {
-  if (STATIC_HOST) return '';
+  if (STATIC_HOST) return DEFAULT_SERVER || '';
   if (location.protocol === 'http:' || location.protocol === 'https:') return location.origin;
   return '';
 }

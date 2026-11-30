@@ -13,6 +13,12 @@ export const GOOGLE_CLIENT_ID = '513175415742-jr5gekn5t72trsg3nttct40n2042np1c.a
 export const GOOGLE_API_KEY = 'AIzaSyC4f62TQw8xzOB4pxjm7Apn4nrvSCf8bCs';
 export const GOOGLE_APP_ID = '513175415742';
 
+// The family MusicStand server (accounts that can't use Google, e.g. school
+// accounts). Filled in on the sign-in screen and in "Copy Music Between Accounts".
+export const DEFAULT_SERVER = 'https://sync.flippinlost.com';
+// Addresses where the app is served as plain files with no server behind it.
+export const STATIC_HOSTS = ['www.flippinlost.com', 'flippinlost.com'];
+
 // Only change these for testing.
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const DRIVE_API = 'https://www.googleapis.com/drive/v3';

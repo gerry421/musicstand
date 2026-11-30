@@ -152,14 +152,15 @@ export async function confirmBox(title, message, okLabel = 'OK', danger = false)
 }
 
 // Choose from a list of big options.
-export async function choose(title, options) {
+export async function choose(title, options, intro = null) {
   return modal({
     title,
-    body: el('div', { class: 'choices' }, options.map((o) => {
-      const b = el('button', { class: 'choice', type: 'button' }, o.icon ? icon(o.icon) : null, el('span', {}, o.label));
+    body: el('div', {}, intro ? el('p', {}, intro) : null, el('div', { class: 'choices' }, options.map((o) => {
+      const text = o.sub ? el('span', { class: 'pick-text' }, el('span', {}, o.label), el('small', { class: 'hint' }, o.sub)) : el('span', {}, o.label);
+      const b = el('button', { class: 'choice', type: 'button' }, o.icon ? icon(o.icon) : null, text);
       b.addEventListener('click', () => { b.closest('.modal-back')._close(o.value); });
       return b;
-    })),
+    }))),
     buttons: [{ label: 'Cancel', value: undefined, class: 'secondary' }],
   });
 }

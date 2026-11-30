@@ -16,7 +16,7 @@ import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, 
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.8.1';
+export const VERSION = '1.9.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -42,7 +42,7 @@ export function forget(s) {
 // ---------------- sign-in ----------------
 async function showLogin(message) {
   if (viewer) { await viewer.close(); viewer = null; }
-  let server = localStorage.getItem('musicstand.server') || (STATIC_HOST ? '' : defaultServer());
+  let server = localStorage.getItem('musicstand.server') || defaultServer();
   let status = null;
   if (server) { try { status = await api('/api/status', { server, session: null, timeout: 6000 }); status._server = server; } catch {} }
   const people = Object.values(remembered());
@@ -179,7 +179,12 @@ function syncClicked() {
   } else syncNow();
 }
 
-const settingsArgs = (refresh) => ({ session, version: VERSION, onSignOut: signOut, onSwitch: switchPerson, onReconnect: () => startGoogleSignIn({ email: session.user.username, purpose: 'reconnect' }), refresh });
+const settingsArgs = (refresh) => ({
+  session, version: VERSION, onSignOut: signOut, onSwitch: switchPerson,
+  onReconnect: () => startGoogleSignIn({ email: session.user.username, purpose: 'reconnect' }), refresh,
+  people: Object.values(remembered()),
+  onCopied: () => { if (!session.local) syncSoon(300); showLibrary(); },
+});
 
 async function showLibrary() {
   closePop();
