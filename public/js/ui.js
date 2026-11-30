@@ -58,7 +58,7 @@ function tcElement(e) {
   if (e.closest('[data-asis], .lib-title, .field, input, textarea')) return;
   const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (n.parentElement.closest('[data-asis], .mtext small, .hint')) continue;
+    if (n.parentElement.closest('[data-asis], small, .hint, p')) continue; // descriptions stay in sentence case
     const t = titleCase(n.nodeValue);
     if (t !== n.nodeValue) n.nodeValue = t;
   }
