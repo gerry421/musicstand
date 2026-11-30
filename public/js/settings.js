@@ -24,6 +24,12 @@ export const THEMES = [
   { id: 'graphite', name: 'Graphite', note: 'Quiet neutral grey', colors: ['#161719', '#232427', '#7aa7ff'] },
   { id: 'contrast-dark', name: 'High contrast dark', note: 'Black and white, yellow highlights', colors: ['#000000', '#000000', '#ffd400'] },
   { id: 'contrast-light', name: 'High contrast light', note: 'White and black, strong blue', colors: ['#ffffff', '#ffffff', '#0038b8'] },
+  { id: 'utilitarian', name: 'Utilitarian', note: 'Plain, sharp and clear', colors: ['#eceef0', '#ffffff', '#0b57d0'] },
+  { id: 'japandi', name: 'Japandi', note: 'Calm stone and sage, soft corners', colors: ['#ece6dc', '#f6f2ea', '#56664a'] },
+  { id: 'bento', name: 'Bento', note: 'Tidy tiles and cards', colors: ['#eef0f4', '#ffffff', '#3d3dd6'] },
+  { id: 'light-academia', name: 'Light Academia', note: 'Parchment and serif titles', colors: ['#efe6d2', '#f8f1e1', '#7a3b2e'] },
+  { id: 'dark-academia', name: 'Dark Academia', note: 'Charcoal with muted gold, low glare', colors: ['#121014', '#1a171b', '#c9a25e'] },
+  { id: 'mid-century', name: 'Mid-Century', note: 'Warm cream, orange and teal', colors: ['#f4ead8', '#fbf5ea', '#b24a22'] },
 ];
 
 export function applyTheme(id = settings().theme) {
