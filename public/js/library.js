@@ -74,7 +74,7 @@ export async function renderLibrary(root, h) {
       el('div', { class: 'rail-gap' }),
       ...(view === 'music' ? [
         folder ? railBtn('up', 'Up a folder', () => openFolder(folderPath(folders, folder).slice(-2, -1)[0]?.id || null)) : null,
-        railBtn('upload', 'Import', () => h.onImport(folder), { class: 'big' }),
+        railBtn('upload', 'Import', (e, b) => h.onImport(folder, b), { class: 'big' }),
         railBtn('camera', 'Scan', () => h.onScan(folder), { class: 'big' }),
         railBtn('folderPlus', 'New folder', () => h.onNewFolder(folder)),
       ] : [

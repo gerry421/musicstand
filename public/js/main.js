@@ -8,6 +8,7 @@ import { openScanner } from './scanner.js';
 import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } from './docs.js';
 import { exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage, cleanupInfo, restoreOriginalPages } from './pdftools.js';
 import { openCleanup } from './cleanup.js';
+import { shareDialog, pieceFile, putSharedCopy, pickFromDrive, pickerAvailable } from './driveshare.js';
 import { initSync, syncNow, syncSoon, lastStatus } from './sync.js';
 import { openSettings } from './account.js';
 import { applyTheme } from './settings.js';
@@ -15,7 +16,7 @@ import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, 
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid } from './ui.js';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -277,16 +278,38 @@ async function placeInFolder(docs, folder) {
   for (const d of docs) { d.folder = folder; await store.putDoc(d); }
 }
 
-async function importFlow(folder = currentFolder()) {
+function importFlow(folder = currentFolder(), anchor = null) {
+  // With Google Drive, offer Drive as well as this device. (Each choice must open
+  // its picker straight from the tap, or the iPad blocks it.)
+  if (anchor && session.mode === 'drive' && pickerAvailable()) {
+    return popMenu(anchor, [
+      { label: 'From this device', icon: 'upload', action: () => importFromDevice(folder) },
+      { label: 'From Google Drive', icon: 'drive', action: () => importFromDrive(folder) },
+    ], 'Import music');
+  }
+  return importFromDevice(folder);
+}
+
+async function importFromDevice(folder) {
   const files = await pickFiles({ accept: ACCEPT, multiple: true });
-  if (!files.length) return;
+  if (files.length) await importPicked(files, folder);
+}
+
+async function importFromDrive(folder) {
+  try {
+    const { files, errors } = await pickFromDrive(session);
+    if (files.length || errors.length) await importPicked(files, folder, errors);
+  } catch (e) { toast(e.message, 4500); }
+}
+
+async function importPicked(files, folder, earlier = []) {
   const unknown = files.filter((f) => !detectType(f));
   const b = busy('Importing…');
   try {
     const { docs, errors } = await importFiles(files.filter((f) => detectType(f)), (m) => b.set(m));
     await placeInFolder(docs, folder);
     b.done();
-    const problems = [...errors, ...unknown.map((f) => `${f.name}: not a supported file type`)];
+    const problems = [...earlier, ...errors, ...unknown.map((f) => `${f.name}: not a supported file type`)];
     if (problems.length) await modal({ title: 'Some files could not be imported', body: el('ul', {}, problems.map((p) => el('li', {}, p))), buttons: [{ label: 'OK', class: 'primary' }] });
     if (docs.length) toast(`Added ${docs.length} piece${docs.length > 1 ? 's' : ''}`);
     syncSoon(500);
@@ -512,6 +535,47 @@ async function deletePiece(doc) {
   showLibrary();
 }
 
+// ---- sharing through Google Drive ----
+async function sharePiece(doc) {
+  await flushViewer();
+  const marked = {
+    id: 'marked', label: 'With my markings', note: 'A PDF copy with your markings, kept in MusicStand › Shared copies. It’s updated each time you share it again.',
+    get: async () => {
+      const d = await store.getDoc(doc.id);
+      const blob = await exportPdf(d, await store.getAnn(d.id), { withAnnotations: true });
+      return putSharedCopy(session, 'marked:' + d.id, `${d.title} (with markings).pdf`, blob);
+    },
+  };
+  const variants = [];
+  if (doc.kind !== 'images') {
+    variants.push({
+      id: 'music', label: doc.kind === 'pdf' ? 'Just the music' : 'Original file', note: 'The piece itself, as kept in your MusicStand › Music folder, without markings.',
+      get: async () => {
+        let f = await pieceFile(session, doc.id);
+        if (!f) { await syncNow(); f = await pieceFile(session, doc.id); }
+        if (!f) throw new Error('This piece hasn’t finished uploading to Drive yet. Try again in a moment.');
+        return f;
+      },
+    });
+  }
+  variants.push(marked);
+  await shareDialog(session, doc.title, variants);
+}
+
+async function shareProgram(prog) {
+  await flushViewer();
+  await shareDialog(session, prog.name, [{
+    id: 'program', label: 'Program PDF', note: '',
+    get: async () => {
+      const docs = new Map((await store.getDocs()).filter((d) => !d.deleted).map((d) => [d.id, d]));
+      const p = (await store.getRec('programs', prog.id)) || prog;
+      return putSharedCopy(session, 'program:' + p.id, `${p.name}.pdf`, await exportProgram(p, docs));
+    },
+  }]);
+}
+
+const shareItem = (fn) => (session.mode === 'drive' ? { label: 'Share with…', icon: 'send', action: fn } : undefined);
+
 async function cleanupPages(doc, v, pg = 0) {
   await flushViewer();
   const fresh = await store.getDoc(doc.id);
@@ -547,6 +611,7 @@ async function rowMenu(doc, anchor) {
     { label: 'Add to a program…', icon: 'listPlus', action: async () => { if (await addToProgram(doc)) syncSoon(800); } },
     doc.kind === 'pdf' ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, null, anchor) } : undefined,
     ...clean,
+    shareItem(() => sharePiece(doc)),
     { label: 'Export PDF with markings', icon: 'share', action: () => exportMarked(doc, true) },
     { label: doc.kind === 'pdf' ? 'Export clean PDF' : 'Export original file', icon: 'download', action: () => (doc.kind === 'pdf' ? exportMarked(doc, false) : shareOriginal(doc)) },
     session.mode === 'server' ? { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) } : undefined,
@@ -567,6 +632,7 @@ async function pieceMenu(doc, anchor, v) {
       if (prog) syncSoon(800);
     } },
     null,
+    shareItem(() => sharePiece(doc)),
     { label: 'Export PDF with markings', icon: 'share', action: () => exportMarked(doc, true) },
     { label: 'Rename', icon: 'rename', action: () => rename(doc, v) },
     { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
@@ -590,6 +656,7 @@ function programPlayMenu(v, anchor) {
   const doc = v.curDoc();
   popMenu(anchor, [
     { label: 'Edit this program', icon: 'listMusic', action: () => v.close() },
+    shareItem(() => shareProgram(prog)),
     { label: 'Export program as one PDF', icon: 'share', action: () => exportProgramPdf(prog) },
     null,
     { label: `Open “${doc.title}” on its own`, icon: 'file', action: async () => { const d = doc; await v.save(); editingProgram = null; viewer.hooks.onClose = () => {}; await viewer.close(); viewer = null; openPiece(d); } },
@@ -607,6 +674,7 @@ function programRowMenu(prog, anchor, inEditor = false) {
       prog.name = n.trim(); await saveProgram(prog); syncSoon(800);
       if (inEditor) openProgramEditor(prog); else showLibrary();
     } },
+    shareItem(() => shareProgram(prog)),
     { label: 'Export as one PDF', icon: 'share', action: () => exportProgramPdf(prog) },
     { label: 'Duplicate', icon: 'copy', action: async () => {
       const p = newProgram(prog.name + ' (copy)');
