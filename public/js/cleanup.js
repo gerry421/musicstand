@@ -1,8 +1,8 @@
 // "Clean up pages": run the scan clean-up on pages of a piece already in the
 // library (photos imported as PDFs, scans from a copier, PDFs from elsewhere).
-import { el, railBtn, toast, busy, popMenu, choose } from './ui.js';
+import { el, railBtn, toast, busy, choose } from './ui.js';
 import { LOOKS, enhanceCanvas } from './enhance.js';
-import { lookLabel, STRENGTHS } from './scanner.js';
+import { lookLabel, lookButton, strengthButton, straightenButton } from './scanner.js';
 import { getPdf } from './docs.js';
 import { replacePageImages } from './pdftools.js';
 
@@ -135,15 +135,10 @@ export function openCleanup(doc, startPage = 0) {
         el('div', { class: 'page-label' }, `${pg + 1} / ${doc.pageCount}`),
         prev, next,
       );
-      const lookBtn = railBtn('palette', lookLabel(look), () => popMenu(lookBtn, LOOKS.map((l) => ({
-        label: l.label + (l.id === 'auto' && last && look === 'auto' ? ` (${lookLabel(last.look)})` : ''),
-        sub: l.note, on: look === l.id, onclick: () => { look = l.id; show(); },
-      })), 'Page look'));
-      const st = STRENGTHS.reduce((a, b) => (Math.abs(b.v - strength) < Math.abs(a.v - strength) ? b : a));
       right.replaceChildren(
-        lookBtn,
-        railBtn('sliders', st.label, () => { strength = STRENGTHS[(STRENGTHS.indexOf(st) + 1) % STRENGTHS.length].v; show(); }, { disabled: look === 'original' }),
-        railBtn('straighten', 'Straighten', () => { straighten = !straighten; show(); }, { class: straighten ? 'on' : '' }),
+        lookButton(look, (id) => { look = id; show(); }, last && last.look),
+        strengthButton(strength, (v) => { strength = v; show(); }, look === 'original'),
+        straightenButton(straighten, () => { straighten = !straighten; show(); }),
         el('div', { class: 'spacer' }),
         railBtn('check', 'Apply', apply, { class: 'done' }),
       );

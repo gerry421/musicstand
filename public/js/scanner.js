@@ -152,7 +152,32 @@ export function warp(src, cornersN) {
 // pieces already in the library).
 const LOOK_IDS = LOOKS.map((l) => l.id);
 export const lookLabel = (id) => (LOOKS.find((l) => l.id === id) || LOOKS[0]).label;
-export const STRENGTHS = [{ v: 0.3, label: 'Gentle' }, { v: 0.6, label: 'Normal' }, { v: 0.95, label: 'Strong' }];
+export const STRENGTHS = [
+  { v: 0.3, label: 'Gentle', note: 'A light touch, closest to the original' },
+  { v: 0.6, label: 'Normal', note: 'Balanced (recommended)' },
+  { v: 0.95, label: 'Strong', note: 'Darkest notes, whitest paper. For faint or poor copies' },
+];
+const nearest = (v) => STRENGTHS.reduce((a, b) => (Math.abs(b.v - v) < Math.abs(a.v - v) ? b : a));
+
+// Rail buttons that say what they're set to now, e.g. "Strength: Normal".
+// Strength and Look open a menu with the current choice ticked.
+export function lookButton(current, onPick, usedLook) {
+  const b = railBtn('palette', 'Look: ' + lookLabel(current), () => popMenu(b, LOOKS.map((l) => ({
+    label: l.label + (l.id === 'auto' && current === 'auto' && usedLook ? ` (now ${lookLabel(usedLook)})` : ''),
+    sub: l.note, on: current === l.id, onclick: () => onPick(l.id),
+  })), 'Page look'));
+  return b;
+}
+export function strengthButton(value, onPick, disabled) {
+  const cur = nearest(value);
+  const b = railBtn('sliders', 'Strength: ' + cur.label, () => popMenu(b, STRENGTHS.map((x) => ({
+    label: x.label, sub: x.note, on: x === cur, onclick: () => onPick(x.v),
+  })), 'Clean-up strength'), { disabled });
+  return b;
+}
+export function straightenButton(on, onToggle) {
+  return railBtn('straighten', on ? 'Straighten: On' : 'Straighten: Off', onToggle, { class: on ? 'on' : '' });
+}
 
 function rotateCanvas(c, deg) {
   if (!deg) return c;
@@ -304,10 +329,6 @@ export function openScanner({ title = 'Scan music', startWithCamera = true } = {
 
       const redo = async () => { if (showResult) { showResult = false; await preview(); } else rails(); };
       const setFilter = (f) => { p.filter = f; filter = f; localStorage.setItem('musicstand.scanfilter', f); redo(); };
-      const lookMenu = (anchor) => popMenu(anchor, LOOKS.map((l) => ({
-        label: l.label + (l.id === 'auto' && p.used && p.filter === 'auto' ? ` (${lookLabel(p.used)})` : ''),
-        sub: l.note, on: p.filter === l.id, onclick: () => setFilter(l.id),
-      })), 'Page look');
       const rails = () => {
         left.replaceChildren(
           railBtn('trash', 'Delete page', () => { pages.splice(i, 1); showList(); }),
@@ -317,19 +338,13 @@ export function openScanner({ title = 'Scan music', startWithCamera = true } = {
           railBtn('fit', 'Whole photo', () => { p.corners = [[0, 0], [1, 0], [1, 1], [0, 1]]; if (showResult) redo(); else draw(); }),
           el('div', { class: 'spacer' }),
         );
-        const look = railBtn('palette', lookLabel(p.filter), (e) => lookMenu(look));
-        const st = STRENGTHS.reduce((a, b) => (Math.abs(b.v - p.strength) < Math.abs(a.v - p.strength) ? b : a));
         right.replaceChildren(
-          look,
-          railBtn('sliders', st.label, () => {
-            const k = (STRENGTHS.indexOf(st) + 1) % STRENGTHS.length;
-            p.strength = strength = STRENGTHS[k].v; localStorage.setItem('musicstand.scanstrength', strength);
-            toast(`Clean-up: ${STRENGTHS[k].label}`, 1200); redo();
-          }, { disabled: p.filter === 'original' }),
-          railBtn('straighten', 'Straighten', () => {
+          lookButton(p.filter, setFilter, p.used),
+          strengthButton(p.strength, (v) => { p.strength = strength = v; localStorage.setItem('musicstand.scanstrength', strength); redo(); }, p.filter === 'original'),
+          straightenButton(p.straighten, () => {
             p.straighten = straighten = !p.straighten; localStorage.setItem('musicstand.scanstraighten', straighten ? 'yes' : 'no');
-            toast(straighten ? 'Will straighten using the staff lines' : 'Straightening off', 1400); redo();
-          }, { class: p.straighten ? 'on' : '' }),
+            redo();
+          }),
           railBtn(showResult ? 'hide' : 'show', showResult ? 'Back to edges' : 'Preview', () => (showResult ? (showResult = false, editPage(i)) : preview())),
           el('div', { class: 'spacer' }),
           railBtn('check', 'Use page', async () => {
