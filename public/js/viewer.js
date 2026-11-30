@@ -130,7 +130,7 @@ export class Viewer {
         railBtn('library', 'Library', () => this.close()),
         railBtn('pen', 'Mark up', () => this.setTool(this.lastTool || 'pen')),
         railBtn('grid', 'Go to page', (e, b) => this.pagePicker(b)),
-        railBtn('sliders', 'View', (e, b) => this.viewMenu(b)),
+        railBtn('bookOpen', 'View', (e, b) => this.viewMenu(b)),
         railBtn('more', 'More', (e, b) => (this.program ? this.hooks.programMenu(this, b) : this.hooks.pageMenu(this, b))),
         el('div', { class: 'spacer' }),
         railBtn('left', 'Back', () => this.turn(-1), { class: 'turn' }),
@@ -259,7 +259,7 @@ export class Viewer {
     this.seq.forEach((e, i) => {
       if (this.program && e.item !== lastItem) {
         lastItem = e.item;
-        wrap.append(el('div', { class: 'pop-title' }, `${e.item + 1}. ${e.doc.title}`));
+        wrap.append(el('div', { class: 'pop-title', 'data-asis': '' }, `${e.item + 1}. ${e.doc.title}`));
         grid = null;
       }
       if (!grid) { grid = el('div', { class: 'page-grid' }); wrap.append(grid); }

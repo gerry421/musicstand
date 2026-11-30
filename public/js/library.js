@@ -1,7 +1,7 @@
 // Library: folders of music, plus concert programs. Actions sit in the left rail;
 // every row has a big "⋯" button at the right edge.
 import * as store from './store.js';
-import { el, icon, railBtn, fmtDate } from './ui.js';
+import { el, icon, railBtn, fmtDate, toast } from './ui.js';
 
 const LS_VIEW = 'musicstand.libview';
 const LS_FOLDER = 'musicstand.folder';
@@ -81,11 +81,12 @@ export async function renderLibrary(root, h) {
         railBtn('plus', 'New program', () => h.onNewProgram(), { class: 'big' }),
       ]),
       railBtn('search', 'Search', toggleSearch),
-      view === 'music' ? railBtn(sort === 'recent' ? 'sync' : 'text', sort === 'recent' ? 'Recent' : 'A–Z', (e, b) => {
+      // says how the list is sorted now; tapping switches to the other order
+      view === 'music' ? railBtn(sort === 'recent' ? 'clock' : 'sortAZ', sort === 'recent' ? 'Sort: Recent' : 'Sort: A–Z', () => {
         sort = sort === 'recent' ? 'az' : 'recent';
         localStorage.setItem(LS_SORT, sort);
-        b.querySelector('.lbl').textContent = sort === 'recent' ? 'Recent' : 'A–Z';
-        draw();
+        toast(sort === 'recent' ? 'Newest first' : 'Sorted A to Z', 1200);
+        rail(); draw();
       }) : null,
       el('div', { class: 'spacer' }),
       h.isLocal ? null : railBtn('sync', 'Sync', () => h.onSync(), { id: 'syncBtn' }),

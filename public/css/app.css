@@ -1,6 +1,26 @@
 /* MusicStand — designed for thumbs: every control sits in a rail at the left or
    right edge of the screen. Colours come from the theme variables below. */
 
+/* style fonts (SIL Open Font License), fetched only when a style uses them */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url(../fonts/ibm-plex-sans-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url(../fonts/ibm-plex-sans-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Zen Kaku Gothic New"; font-weight: 400; font-style: normal; font-display: swap; src: url(../fonts/zen-kaku-gothic-new-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Zen Kaku Gothic New"; font-weight: 500; font-style: normal; font-display: swap; src: url(../fonts/zen-kaku-gothic-new-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Zen Kaku Gothic New"; font-weight: 700; font-style: normal; font-display: swap; src: url(../fonts/zen-kaku-gothic-new-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "DM Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url(../fonts/dm-sans-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "DM Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url(../fonts/dm-sans-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "EB Garamond"; font-weight: 400; font-style: normal; font-display: swap; src: url(../fonts/eb-garamond-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "EB Garamond"; font-weight: 600; font-style: normal; font-display: swap; src: url(../fonts/eb-garamond-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Cormorant Garamond"; font-weight: 600; font-style: normal; font-display: swap; src: url(../fonts/cormorant-garamond-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Cormorant Garamond"; font-weight: 700; font-style: normal; font-display: swap; src: url(../fonts/cormorant-garamond-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "Lora"; font-weight: 400; font-style: normal; font-display: swap; src: url(../fonts/lora-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Lora"; font-weight: 600; font-style: normal; font-display: swap; src: url(../fonts/lora-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Playfair Display"; font-weight: 600; font-style: normal; font-display: swap; src: url(../fonts/playfair-display-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Playfair Display"; font-weight: 700; font-style: normal; font-display: swap; src: url(../fonts/playfair-display-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "Jost"; font-weight: 400; font-style: normal; font-display: swap; src: url(../fonts/jost-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Jost"; font-weight: 500; font-style: normal; font-display: swap; src: url(../fonts/jost-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Jost"; font-weight: 700; font-style: normal; font-display: swap; src: url(../fonts/jost-latin-700-normal.woff2) format("woff2"); }
+
 /* ================= themes ================= */
 :root, [data-theme="midnight"] {
   --bg: #0e1320; --bg-2: #141b2c;
@@ -147,7 +167,7 @@
   color-scheme: light;
 }
 [data-theme="light-academia"] h1, [data-theme="light-academia"] .crumb, [data-theme="light-academia"] .modal h2 { font-weight: 600; letter-spacing: 0; }
-[data-theme="light-academia"] .pop-title, [data-theme="light-academia"] .set-sec h3 { font-family: var(--font-display); letter-spacing: .12em; }
+[data-theme="light-academia"] .pop-title, [data-theme="light-academia"] .set-sec h3 { font-family: var(--font-display); letter-spacing: .01em; }
 
 [data-theme="dark-academia"] {
   --bg: #121014; --bg-2: #18151a;
@@ -165,7 +185,7 @@
   color-scheme: dark;
 }
 [data-theme="dark-academia"] h1, [data-theme="dark-academia"] .crumb, [data-theme="dark-academia"] .modal h2 { font-weight: 600; letter-spacing: .01em; }
-[data-theme="dark-academia"] .pop-title, [data-theme="dark-academia"] .set-sec h3 { font-family: var(--font-display); letter-spacing: .14em; color: var(--accent); }
+[data-theme="dark-academia"] .pop-title, [data-theme="dark-academia"] .set-sec h3 { font-family: var(--font-display); letter-spacing: .01em; color: var(--accent); }
 
 [data-theme="mid-century"] {
   --bg: #f4ead8; --bg-2: #efe1c6;
@@ -192,7 +212,7 @@
 [data-theme^="contrast"] .rbtn.active .lbl, [data-theme^="contrast"] .rbtn.on .lbl { color: var(--on-accent) !important; }
 [data-theme^="contrast"] .rbtn .lbl { font-weight: 700; }
 
-html { /* defaults; themes and computer mode override these */
+html, [data-theme] { /* defaults; themes and computer mode override these */
   --rail-w: 88px;
   --btn-h: 66px;
   --radius: 16px;
@@ -286,7 +306,7 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
   box-shadow: var(--shadow); max-height: calc(100vh - 16px); overflow-y: auto; min-width: 260px; max-width: min(440px, 60vw); animation: pop .14s ease-out; }
 @keyframes pop { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
 .popover.wide { max-width: min(480px, 70vw); }
-.pop-title { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); padding: 8px 10px 8px; font-weight: 600; }
+.pop-title { font-size: 14px; letter-spacing: .01em; color: var(--muted); padding: 8px 10px 8px; font-weight: 600; }
 .menu { display: flex; flex-direction: column; }
 .menu hr { border: 0; border-top: 1px solid var(--border-strong); margin: 6px 6px; width: auto; }
 .mitem { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 14px; border: 0; border-radius: 12px; background: transparent; text-align: left; font-size: 17px; width: 100%; color: var(--text); }
@@ -408,7 +428,7 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
 .settings { display: flex; flex-direction: column; gap: 6px; }
 .set-sec { border-top: 1px solid var(--border-strong); padding: 16px 0; }
 .set-sec:first-child { border-top: 0; padding-top: 0; }
-.set-sec h3 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.set-sec h3 { margin: 0 0 12px; font-size: 17px; letter-spacing: 0; font-family: var(--font-display); color: var(--muted); }
 .set-sec h4 { margin: 16px 0 6px; font-size: 16px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; }
 .btn-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 10px; }
@@ -431,7 +451,8 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
 .ts-rail { position: absolute; left: 0; top: 0; bottom: 0; width: 26%; border-right: 1px solid rgba(128, 128, 128, .35); }
 .ts-accent { position: absolute; left: 7%; top: 14%; width: 12%; height: 22%; border-radius: 4px; }
 .ts-page { position: absolute; left: 40%; top: 12%; width: 34%; bottom: 0; background: #fff; border-radius: 2px 2px 0 0; box-shadow: 0 0 0 1px rgba(128, 128, 128, .4), 0 2px 6px rgba(0, 0, 0, .3); }
-.theme-name { font-weight: 650; font-size: 16px; }
+.theme-name { font-family: var(--font-display); font-weight: 650; font-size: 17px; }
+.theme-card { font-family: var(--font); }
 .theme-note { font-size: 13px; color: var(--muted); }
 
 /* ================= sign in ================= */
@@ -446,7 +467,7 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
 .login-buttons { display: flex; justify-content: space-between; }
 .login-buttons .mbtn { min-width: 170px; }
 .people { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
-.people-title { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
+.people-title { color: var(--muted); font-size: 15px; letter-spacing: 0; font-weight: 600; }
 .person { display: flex; align-items: center; gap: 14px; min-height: 64px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); padding: 0 16px; font-size: 19px; text-align: left; }
 .person-text { display: flex; flex-direction: column; align-items: flex-start; }
 .person-text .hint { font-size: 13px; margin: 0; }
@@ -556,3 +577,30 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
 .drop-zone .ic { width: 64px; height: 64px; color: var(--accent); }
 .drop-zone b { font-size: 26px; font-family: var(--font-display); }
 .drop-zone span { color: var(--muted); }
+
+/* ===== each style's lettering and icon drawing ===== */
+.ic svg { stroke-width: var(--ic-stroke, 1.75); stroke-linecap: var(--ic-cap, round); stroke-linejoin: var(--ic-join, round); }
+[data-theme^="contrast"] { --ic-stroke: 2.4; }
+[data-theme="graphite"] { --ic-stroke: 1.5; }
+[data-theme="utilitarian"] { --font: "IBM Plex Sans", "Segoe UI", Roboto, Arial, sans-serif; --font-display: var(--font); --ic-stroke: 2.2; --ic-cap: square; --ic-join: miter; }
+[data-theme="japandi"] { --font: "Zen Kaku Gothic New", "Avenir Next", "Segoe UI", sans-serif; --font-display: var(--font); }
+[data-theme="bento"] { --font: "DM Sans", "Segoe UI", Roboto, sans-serif; --font-display: var(--font); }
+[data-theme="light-academia"] { --font: "EB Garamond", "Iowan Old Style", Palatino, Georgia, serif; --font-display: "Cormorant Garamond", "EB Garamond", Georgia, serif; }
+[data-theme="dark-academia"] { --font: "Lora", "Iowan Old Style", Palatino, Georgia, serif; --font-display: "Playfair Display", "Lora", Georgia, serif; }
+[data-theme="mid-century"] { --font: "Jost", Futura, "Century Gothic", "Avenir Next", sans-serif; --font-display: var(--font); }
+/* serif lettering reads smaller, so the little labels get a touch bigger */
+[data-theme="light-academia"] .rbtn .lbl { font-size: 13px; font-weight: 600; }
+[data-theme="dark-academia"] .rbtn .lbl { font-size: 11.5px; letter-spacing: -.01em; }
+[data-theme="light-academia"] h1, [data-theme="light-academia"] .crumb { font-weight: 700; }
+[data-theme="mid-century"] .rbtn .lbl { font-size: 12px; font-weight: 500; }
+[data-theme="japandi"] .rbtn .lbl { font-weight: 500; }
+/* Phosphor icon sets: two-tone icons are tinted with the style's accent */
+.ic svg[data-set="ph"] { stroke: none; }
+[data-theme="bento"] .rbtn .ic svg [opacity="0.2"], [data-theme="dark-academia"] .rbtn .ic svg [opacity="0.2"] { fill: var(--accent); opacity: .45; }
+.lib-more .ic svg [opacity="0.2"], .mini .ic svg [opacity="0.2"] { opacity: 0; }
+[data-theme="dark-academia"] .rbtn .ic { color: var(--accent); }
+[data-theme="dark-academia"] .rbtn.done .ic, [data-theme="dark-academia"] .rbtn.active .ic { color: inherit; }
+[data-theme="mid-century"] .rail.left .rbtn:not(.active):not(.done) .ic { color: #2f6f6a; }
+[data-theme="mid-century"] .rail.right .rbtn:not(.active):not(.done):not(.turn) .ic { color: #8f3a19; }
+[data-theme="light-academia"] .rbtn:not(.active):not(.done) .ic { color: #5a3a2a; }
+[data-theme="japandi"] .rbtn:not(.active):not(.done) .ic { color: #4f4a42; }

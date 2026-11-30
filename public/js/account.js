@@ -93,7 +93,8 @@ export async function openSettings({ session, version, onSignOut, onSwitch, onRe
 
   const themes = el('div', { class: 'theme-grid', role: 'radiogroup', 'aria-label': 'Theme' });
   for (const t of THEMES) {
-    const card = el('button', { class: 'theme-card' + (settings().theme === t.id ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(settings().theme === t.id) },
+    // the card wears its own style, so its name shows in that style's lettering
+    const card = el('button', { class: 'theme-card' + (settings().theme === t.id ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(settings().theme === t.id), 'data-theme': t.id },
       el('span', { class: 'theme-swatch', style: { background: t.colors[0] } },
         el('span', { class: 'ts-rail', style: { background: t.colors[1] } }),
         el('span', { class: 'ts-accent', style: { background: t.colors[2] } }),

@@ -162,7 +162,7 @@ const nearest = (v) => STRENGTHS.reduce((a, b) => (Math.abs(b.v - v) < Math.abs(
 // Rail buttons that say what they're set to now, e.g. "Strength: Normal".
 // Strength and Look open a menu with the current choice ticked.
 export function lookButton(current, onPick, usedLook) {
-  const b = railBtn('palette', 'Look: ' + lookLabel(current), () => popMenu(b, LOOKS.map((l) => ({
+  const b = railBtn('contrast', 'Look: ' + lookLabel(current), () => popMenu(b, LOOKS.map((l) => ({
     label: l.label + (l.id === 'auto' && current === 'auto' && usedLook ? ` (now ${lookLabel(usedLook)})` : ''),
     sub: l.note, on: current === l.id, onclick: () => onPick(l.id),
   })), 'Page look'));
@@ -332,10 +332,10 @@ export function openScanner({ title = 'Scan music', startWithCamera = true } = {
       const rails = () => {
         left.replaceChildren(
           railBtn('trash', 'Delete page', () => { pages.splice(i, 1); showList(); }),
-          railBtn('camera', 'Retake', async () => { pages.splice(i, 1); await camera(); }),
+          railBtn('switchCamera', 'Retake', async () => { pages.splice(i, 1); await camera(); }),
           railBtn('rotate', 'Rotate', () => { p.rotation = (p.rotation + 90) % 360; toast(`Page will be turned ${p.rotation}°`, 1200); if (showResult) redo(); }),
           railBtn('wand', 'Find edges', () => { p.corners = detectCorners(p.src); if (showResult) redo(); else draw(); }),
-          railBtn('fit', 'Whole photo', () => { p.corners = [[0, 0], [1, 0], [1, 1], [0, 1]]; if (showResult) redo(); else draw(); }),
+          railBtn('expand', 'Whole photo', () => { p.corners = [[0, 0], [1, 0], [1, 1], [0, 1]]; if (showResult) redo(); else draw(); }),
           el('div', { class: 'spacer' }),
         );
         right.replaceChildren(

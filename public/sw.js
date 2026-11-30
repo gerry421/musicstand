@@ -1,11 +1,11 @@
 // Offline support: the whole app is cached on first load, so music already on
 // the device opens with no internet (e.g. at a gig). Bump VERSION on each release.
-const VERSION = 'musicstand-1.6.0';
+const VERSION = 'musicstand-1.7.0';
 const ASSETS = [
   './', 'index.html', 'privacy.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/icons.js', 'js/api.js', 'js/store.js', 'js/settings.js', 'js/library.js',
   'js/viewer.js', 'js/ink.js', 'js/docs.js', 'js/score.js', 'js/midi2xml.js', 'js/scanner.js',
-  'js/pdftools.js', 'js/sync.js', 'js/account.js', 'js/programs.js', 'js/drive.js', 'js/backends.js', 'js/config.js', 'js/enhance.js', 'js/cleanup.js', 'js/driveshare.js',
+  'js/pdftools.js', 'js/sync.js', 'js/account.js', 'js/programs.js', 'js/drive.js', 'js/backends.js', 'js/config.js', 'js/enhance.js', 'js/cleanup.js', 'js/driveshare.js', 'js/icons-ph-light.js', 'js/icons-ph-regular.js', 'js/icons-ph-duotone.js', 'js/icons-ph-fill.js',
   'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs', 'vendor/opensheetmusicdisplay.min.js',
   'vendor/pdf-lib.min.js', 'vendor/tonejs-midi.mjs',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png',

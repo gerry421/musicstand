@@ -156,7 +156,7 @@ export async function renderProgramEditor(root, prog, h) {
   const changed = async () => { await saveProgram(prog); h.onChanged && h.onChanged(prog); draw(); };
 
   left.append(
-    railBtn('left', 'Programs', () => h.onBack()),
+    railBtn('arrowLeft', 'All programs', () => h.onBack()),
     railBtn('play', 'Play', () => h.onPlay(prog, 0), { class: 'big done' }),
     railBtn('plus', 'Add music', async () => {
       const d = await pickPiece();

@@ -14,9 +14,9 @@ import { openSettings } from './account.js';
 import { applyTheme, applyDevice } from './settings.js';
 import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, deleteProgram } from './programs.js';
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
-import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid } from './ui.js';
+import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.6.0';
+export const VERSION = '1.7.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -185,7 +185,7 @@ async function showLibrary() {
   closePop();
   screen = 'library';
   editingProgram = null;
-  const name = session.local ? 'My music' : `${session.user.display || session.user.username}’s music`;
+  const name = session.local ? 'My Music' : `${session.user.display || session.user.username}’s Music`;
   await renderLibrary(app, {
     title: name,
     isLocal: !!session.local,
@@ -441,7 +441,7 @@ function folderMenu(f, anchor) {
       if (currentFolder() === f.id) setCurrentFolder(f.parent || null);
       syncSoon(800); showLibrary();
     } },
-  ], f.name);
+  ], asIs(f.name));
 }
 
 // ---------------- piece actions ----------------
@@ -652,7 +652,7 @@ async function rowMenu(doc, anchor) {
     session.mode === 'server' ? { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) } : undefined,
     null,
     { label: 'Delete', icon: 'trash', danger: true, action: () => deletePiece(doc) },
-  ], doc.title);
+  ], asIs(doc.title));
 }
 
 async function pieceMenu(doc, anchor, v) {
@@ -682,7 +682,7 @@ async function pieceMenu(doc, anchor, v) {
     session.mode === 'server' ? { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) } : undefined,
     null,
     { label: 'Settings', icon: 'settings', action: () => openSettings(settingsArgs(() => v.layout())) },
-  ], doc.title);
+  ], asIs(doc.title));
 }
 
 // "More" while a program is playing
@@ -696,7 +696,7 @@ function programPlayMenu(v, anchor) {
     null,
     { label: `Open “${doc.title}” on its own`, icon: 'file', action: async () => { const d = doc; await v.save(); editingProgram = null; viewer.hooks.onClose = () => {}; await viewer.close(); viewer = null; openPiece(d); } },
     { label: 'Settings', icon: 'settings', action: () => openSettings(settingsArgs(() => v.layout())) },
-  ], prog.name);
+  ], asIs(prog.name));
 }
 
 function programRowMenu(prog, anchor, inEditor = false) {
@@ -721,7 +721,7 @@ function programRowMenu(prog, anchor, inEditor = false) {
     { label: 'Delete program', icon: 'trash', danger: true, action: async () => {
       if (await deleteProgram(prog)) { syncSoon(800); editingProgram = null; showLibrary(); }
     } },
-  ], prog.name);
+  ], asIs(prog.name));
 }
 
 // ---------------- drag and drop ----------------
@@ -754,6 +754,7 @@ function setupDragDrop() {
 
 // ---------------- boot ----------------
 async function boot() {
+  startTitleCase();
   setupDragDrop();
   applyTheme();
   applyDevice();

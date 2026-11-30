@@ -19,10 +19,61 @@ export function el(tag, attrs = {}, ...children) {
   return n;
 }
 
+// Icons come from the current style's icon set (Lucide by default); switching
+// style swaps every icon already on screen.
+let iconSet = ICONS;
 export function icon(name) {
-  const s = el('span', { class: 'ic', 'aria-hidden': 'true' });
-  s.innerHTML = ICONS[name] || '';
+  const s = el('span', { class: 'ic', 'aria-hidden': 'true', 'data-icon': name });
+  s.innerHTML = iconSet[name] || ICONS[name] || '';
   return s;
+}
+export function setIconSet(set) {
+  iconSet = set || ICONS;
+  for (const s of document.querySelectorAll('.ic[data-icon]')) s.innerHTML = iconSet[s.dataset.icon] || ICONS[s.dataset.icon] || '';
+}
+
+// ---- Title Case for titles, buttons and menu items ----
+// Small words stay lower case (except first / after a colon), words with their
+// own capitals (PDF, MusicXML, iPad) are left alone, and anything in quotes, like
+// a piece's name, is never touched. Wrap user-typed text in asIs() to keep it.
+const SMALL = new Set('a an and as at but by for from in into nor of on onto or per the to via vs with'.split(' '));
+export function titleCase(str) {
+  if (typeof str !== 'string' || !str) return str;
+  let first = true;
+  return str.split(/(“[^”]*”|"[^"]*"|‘[^’]*’)/).map((part, qi) => {
+    if (qi % 2) { first = false; return part; }
+    return part.replace(/[A-Za-z][A-Za-z’'.\-]*/g, (w, off) => {
+      const start = first || /[:(—–]\s*$/.test(part.slice(0, off));
+      first = false;
+      if (/[A-Z]/.test(w.slice(1)) || /^[a-z]+\.[a-z]/.test(w)) return w;   // PDF, MusicXML, e.g.
+      if (!start && SMALL.has(w.toLowerCase())) return w.toLowerCase();
+      return w.split('-').map((x) => (x ? x[0].toUpperCase() + x.slice(1) : x)).join('-');
+    });
+  }).join('');
+}
+export function asIs(text) { return el('span', { 'data-asis': '' }, text); }
+
+const TC_SEL = '.lbl, .pop-title, .mitem, .modal h2, .set-sec h3, .set-sec h4, .mbtn, .seg-b, .theme-name, .people-title, .drop-zone b';
+function tcElement(e) {
+  if (e.closest('[data-asis], .lib-title, .field, input, textarea')) return;
+  const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.parentElement.closest('[data-asis], .mtext small, .hint')) continue;
+    const t = titleCase(n.nodeValue);
+    if (t !== n.nodeValue) n.nodeValue = t;
+  }
+}
+export function startTitleCase(root = document.body) {
+  const run = (node) => {
+    if (node.nodeType === 3) node = node.parentElement;
+    if (!node || node.nodeType !== 1) return;
+    const hit = node.closest(TC_SEL);
+    if (hit) tcElement(hit);
+    node.querySelectorAll?.(TC_SEL).forEach(tcElement);
+  };
+  run(root);
+  new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') run(m.target); else { run(m.target); m.addedNodes.forEach(run); } } })
+    .observe(root, { childList: true, subtree: true, characterData: true });
 }
 
 // A big rail button: icon + short label.
