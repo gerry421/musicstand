@@ -320,54 +320,83 @@ async function handleApi(req, res, url) {
     const dir = docDir(me, id);
     const what = parts[2];
     // Play Along: send this person's own piece to PlayAlong to be read and played
-    // ...and how PlayAlong is getting on with reading it
+    // ...and how PlayAlong is getting on with reading it. ?pages=3-4 (1-based) picks
+    // which pages were sent; no pages = the whole piece.
+    const paPages = () => {
+      const m = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(url.searchParams.get('pages') || '');
+      if (!m) return null;
+      const a = +m[1], z = +(m[2] || m[1]);
+      return a >= 1 && z >= a ? { a, z, key: a === z ? String(a) : `${a}-${z}` } : null;
+    };
+    const paCache = async (file) => {
+      const c = await readJSON(file, null);
+      if (!c) return { sent: {} };
+      if (c.sid) return { sent: { [`${c.rev}|all`]: { sid: c.sid, at: c.at } } }; // older single-entry form
+      return c;
+    };
     if (what === 'playalong' && M === 'GET') {
       if (!PLAYALONG_URL) return err(res, 404, 'Play Along isn’t set up on this server');
-      const cache = await readJSON(path.join(dir, 'playalong.json'), null);
-      if (!cache) return err(res, 404, 'Not sent to PlayAlong yet');
+      const meta = await readJSON(path.join(dir, 'meta.json'), null);
+      const pr = paPages();
+      const cache = await paCache(path.join(dir, 'playalong.json'));
+      const hit = meta && cache.sent[`${meta.rev || 1}|${pr ? pr.key : 'all'}`];
+      if (!hit) return err(res, 404, 'Not sent to PlayAlong yet');
       try {
-        const r = await fetch(`${PLAYALONG_URL}/api/scores/${cache.sid}/status`, { signal: AbortSignal.timeout(10000) });
+        const r = await fetch(`${PLAYALONG_URL}/api/scores/${hit.sid}/status`, { signal: AbortSignal.timeout(10000) });
         if (!r.ok) return err(res, 502, 'PlayAlong no longer has this piece. Tap Play Along again.');
         const st = await r.json();
-        return send(res, 200, { sid: cache.sid, url: `${PLAYALONG_PUBLIC}/#/score/${cache.sid}`, status: st.status, progress: st.progress || 0, message: st.message || st.error || '' });
+        return send(res, 200, { sid: hit.sid, url: `${PLAYALONG_PUBLIC}/#/score/${hit.sid}`, status: st.status, progress: st.progress || 0, message: st.message || st.error || '' });
       } catch { return err(res, 502, 'PlayAlong isn’t reachable right now'); }
     }
     if (what === 'playalong' && M === 'POST') {
       if (!PLAYALONG_URL) return err(res, 404, 'Play Along isn’t set up on this server');
       const meta = await readJSON(path.join(dir, 'meta.json'), null);
       if (!meta || meta.deleted) return err(res, 404, 'Upload the piece first');
+      const pr = paPages();
+      const body = await readBody(req); // the chosen pages as a PDF, made by the app
       const cacheFile = path.join(dir, 'playalong.json');
+      const key = `${meta.rev || 1}|${pr ? pr.key : 'all'}`;
       const urlFor = (sid) => `${PLAYALONG_PUBLIC}/#/score/${sid}`;
-      const cache = await readJSON(cacheFile, null);
-      if (cache && cache.rev === (meta.rev || 1)) {
+      const cache = await paCache(cacheFile);
+      const hit = cache.sent[key];
+      if (hit) {
         // already sent: reuse it if PlayAlong still has it and didn't fail
         try {
-          const r = await fetch(`${PLAYALONG_URL}/api/scores/${cache.sid}/status`, { signal: AbortSignal.timeout(10000) });
-          if (r.ok) { const st = await r.json(); if (st.status !== 'error') return send(res, 200, { sid: cache.sid, url: urlFor(cache.sid), reused: true }); }
+          const r = await fetch(`${PLAYALONG_URL}/api/scores/${hit.sid}/status`, { signal: AbortSignal.timeout(10000) });
+          if (r.ok) { const st = await r.json(); if (st.status !== 'error') return send(res, 200, { sid: hit.sid, url: urlFor(hit.sid), reused: true }); }
         } catch { /* fall through and send again */ }
       }
       const ext = { pdf: 'pdf', musicxml: 'musicxml', mxl: 'mxl', midi: 'mid' };
+      const safe = (meta.title || 'music').replace(/[^\w .-]+/g, '_').slice(0, 60);
       const files = [];
-      if (meta.kind === 'images') {
-        for (let i = 0; i < (meta.pageCount || 0); i++) {
+      if (pr && body.length && body.subarray(0, 5).toString() === '%PDF-') {
+        files.push({ data: body, name: `${safe} p${pr.key}.pdf`, type: 'application/pdf' });
+      } else if (meta.kind === 'images') {
+        const from = pr ? pr.a - 1 : 0, to = pr ? Math.min(pr.z, meta.pageCount || 0) : (meta.pageCount || 0);
+        for (let i = from; i < to; i++) {
           const f = path.join(dir, 'blob-p' + i);
           if (fs.existsSync(f)) files.push({ data: await fsp.readFile(f), name: `page${i + 1}.jpg`, type: 'image/jpeg' });
         }
+      } else if (pr) {
+        return err(res, 400, 'The chosen pages didn’t come through. Try again.');
       } else {
         const f = path.join(dir, 'blob-src');
-        if (fs.existsSync(f)) files.push({ data: await fsp.readFile(f), name: `${(meta.title || 'music').replace(/[^\w .-]+/g, '_').slice(0, 60)}.${ext[meta.srcType] || 'pdf'}`, type: 'application/octet-stream' });
+        if (fs.existsSync(f)) files.push({ data: await fsp.readFile(f), name: `${safe}.${ext[meta.srcType] || 'pdf'}`, type: 'application/octet-stream' });
       }
       if (!files.length) return err(res, 409, 'This piece hasn’t finished uploading yet. Try again in a moment.');
       const fd = new FormData();
       for (const f of files) fd.append('files', new Blob([f.data], { type: f.type }), f.name);
-      fd.append('title', meta.title || 'Music');
+      fd.append('title', (meta.title || 'Music') + (pr ? (pr.a === pr.z ? ` (p. ${pr.a})` : ` (pp. ${pr.a}–${pr.z})`) : ''));
       fd.append('engine', 'auto');
       let r;
       try { r = await fetch(`${PLAYALONG_URL}/api/scores`, { method: 'POST', body: fd, signal: AbortSignal.timeout(180000) }); }
       catch { return err(res, 502, 'PlayAlong isn’t reachable right now'); }
       if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} return err(res, 502, 'PlayAlong: ' + m); }
       const { id: sid } = await r.json();
-      await writeJSON(cacheFile, { sid, rev: meta.rev || 1, at: Date.now() });
+      // keep the latest revision's entries only
+      const sent = Object.fromEntries(Object.entries(cache.sent).filter(([k]) => k.startsWith(`${meta.rev || 1}|`)));
+      sent[key] = { sid, at: Date.now() };
+      await writeJSON(cacheFile, { sent });
       return send(res, 200, { sid, url: urlFor(sid), reused: false });
     }
     if (what === 'meta') {

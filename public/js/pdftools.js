@@ -62,6 +62,17 @@ async function loadSrc(doc) {
   return PDFDocument.load(new Uint8Array(await blob.arrayBuffer()), { ignoreEncryption: true });
 }
 
+// A PDF of just pages from..to (0-based, inclusive) of a piece, without markings.
+export async function pagesPdf(doc, from, to) {
+  const { PDFDocument } = await PDFLib();
+  const src = await loadSrc(doc);
+  const out = await PDFDocument.create();
+  const idx = [];
+  for (let i = from; i <= to && i < src.getPageCount(); i++) idx.push(i);
+  (await out.copyPages(src, idx)).forEach((pg) => out.addPage(pg));
+  return new Blob([await out.save()], { type: 'application/pdf' });
+}
+
 function pageSizes(pdf) {
   return pdf.getPages().map((p) => {
     const { width, height } = p.getSize();

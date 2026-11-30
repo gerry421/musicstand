@@ -6,7 +6,7 @@ import { renderLibrary, setSyncState, currentFolder, setCurrentFolder, setLibrar
 import { Viewer } from './viewer.js';
 import { openScanner } from './scanner.js';
 import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } from './docs.js';
-import { exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage, cleanupInfo, restoreOriginalPages } from './pdftools.js';
+import { pagesPdf, exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage, cleanupInfo, restoreOriginalPages } from './pdftools.js';
 import { openCleanup } from './cleanup.js';
 import { shareDialog, pieceFile, putSharedCopy, pickFromDrive, pickerAvailable, adoptDriveFile } from './driveshare.js';
 import { initSync, syncNow, syncSoon, lastStatus } from './sync.js';
@@ -14,9 +14,9 @@ import { openSettings } from './account.js';
 import { applyTheme, applyDevice } from './settings.js';
 import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, deleteProgram } from './programs.js';
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
-import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
+import { el, icon, toast, ask, modal, confirmBox, choose, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.10.1';
+export const VERSION = '1.10.2';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -653,10 +653,39 @@ async function restorePages(doc, v) {
 }
 
 // ---- Play Along (server accounts): PlayAlong reads the notes and plays them ----
-const playItem = (doc) => (session.mode === 'server' && serverFeatures.playalong
-  ? { label: 'Play Along', icon: 'play', action: () => playAlong(doc) } : undefined);
+const playItem = (doc, pg = 0, v = null) => (session.mode === 'server' && serverFeatures.playalong
+  ? { label: 'Play Along…', icon: 'play', action: () => playAlong(doc, pg, v) } : undefined);
 
-async function playAlong(doc) {
+// PlayAlong is meant for one piece at a time, so ask which pages first.
+// Resolves {from, to} (0-based) or null for the whole piece; undefined = cancelled.
+async function playAlongPages(doc, pg) {
+  const n = doc.pageCount || 1;
+  if (doc.kind !== 'pdf' && doc.kind !== 'images') return null;
+  if (n === 1) return null;
+  const opts = [
+    { value: 'one', icon: 'file', label: `Just this page (page ${pg + 1})` },
+    pg + 1 < n ? { value: 'two', icon: 'twoUp', label: `This page and the next (pages ${pg + 1}–${pg + 2})` } : null,
+    { value: 'pick', icon: 'grid', label: 'Choose pages…', sub: 'For a piece that runs longer' },
+    { value: 'all', icon: 'bookOpen', label: `The whole score (${n} pages)`, sub: 'Not recommended: PlayAlong is meant for one piece at a time' },
+  ].filter(Boolean);
+  const c = await choose('Send which pages to PlayAlong?', opts);
+  if (c === 'one') return { from: pg, to: pg };
+  if (c === 'two') return { from: pg, to: pg + 1 };
+  if (c === 'all') return null;
+  if (c === 'pick') {
+    const r = await pickRange(doc, { from: pg, to: pg, title: 'Which pages go to PlayAlong?' });
+    if (!r) return undefined;
+    return r.from === 0 && r.to === n - 1 ? null : r;
+  }
+  return undefined;
+}
+
+async function playAlong(doc, pg = 0, v = null) {
+  if (v) await v.save();
+  const range = await playAlongPages(doc, pg);
+  if (range === undefined) return;
+  const pagesQ = range ? `?pages=${range.from + 1}${range.to > range.from ? '-' + (range.to + 1) : ''}` : '';
+  const which = range ? (range.from === range.to ? ` (page ${range.from + 1})` : ` (pages ${range.from + 1}–${range.to + 1})`) : '';
   // Open the new tab right away, while it still counts as the tap (or it's
   // blocked). It shows progress and moves to the music once PlayAlong has read it:
   // opening PlayAlong before then only gets "not ready yet".
@@ -675,7 +704,9 @@ async function playAlong(doc) {
     const d = await store.getDoc(doc.id);
     if ((d.uploadedRev || 0) < (d.rev || 1)) { b.set('Uploading the piece first…'); await syncNow(); }
     b.set('Sending to PlayAlong…');
-    await api(`/api/docs/${doc.id}/playalong`, { method: 'POST', timeout: 200000 });
+    let body;
+    if (range && doc.kind === 'pdf') body = await pagesPdf(await store.getDoc(doc.id), range.from, range.to);
+    await api(`/api/docs/${doc.id}/playalong${pagesQ}`, { method: 'POST', timeout: 200000, body });
   } catch (e) {
     b.done();
     if (w && !w.closed) w.close();
@@ -688,7 +719,7 @@ async function playAlong(doc) {
   const t0 = Date.now();
   while (Date.now() - t0 < 10 * 60e3) {
     let st = null;
-    try { st = await api(`/api/docs/${doc.id}/playalong`, { timeout: 20000 }); } catch {}
+    try { st = await api(`/api/docs/${doc.id}/playalong${pagesQ}`, { timeout: 20000 }); } catch {}
     if (st && st.status === 'ready') {
       if (w && !w.closed) w.location.href = st.url; else await openWhenTapped(st.url);
       return;
@@ -700,7 +731,7 @@ async function playAlong(doc) {
     }
     if (!told) { toast('PlayAlong is reading the music. The PlayAlong tab opens it by itself when it’s ready.', 4500); told = true; }
     const pct = st ? Math.round((st.progress || 0) * 100) : 0;
-    say(`PlayAlong is reading “${esc(doc.title)}”… ${pct}%<br><small style="color:#666">The first time takes a minute or two (longer for a whole book). This page opens the music by itself when it’s ready.</small>`);
+    say(`PlayAlong is reading “${esc(doc.title)}”${which}… ${pct}%<br><small style="color:#666">The first time takes about a minute. This page opens the music by itself when it’s ready.</small>`);
     await new Promise((r) => setTimeout(r, 3000));
   }
   say('PlayAlong is still reading. Open PlayAlong later: the piece will be in its list.');
@@ -739,7 +770,7 @@ async function pieceMenu(doc, anchor, v) {
   const isPdf = doc.kind === 'pdf';
   const clean = await cleanupItems(doc, v, pg);
   popMenu(anchor, [
-    playItem(doc),
+    playItem(doc, pg, v),
     { label: `Add page ${pg + 1} to a program…`, icon: 'listPlus', action: async () => { await v.save(); if (await addToProgram(doc, { from: pg, to: pg })) syncSoon(800); } },
     { label: 'Add pages to a program…', icon: 'listMusic', action: async () => {
       await v.save();
