@@ -4,10 +4,10 @@ services:
     container_name: musicstand
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8090:8090"   # nginx on the host proxies to this
+      - "127.0.0.1:8090:8090"   # the web server on the host (Apache or nginx) proxies to this
     volumes:
       - ./data:/data
     environment:
       - MAX_UPLOAD_MB=300
-      # Let the GitHub Pages copy of the app sign in and sync with this server:
-      - ALLOW_ORIGIN=https://gerry421.github.io
+      # Let the app at these addresses sign in and sync with this server:
+      - ALLOW_ORIGIN=https://www.flippinlost.com,https://flippinlost.com,https://gerry421.github.io

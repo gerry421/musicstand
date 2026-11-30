@@ -437,7 +437,9 @@ function corsHeaders(req) {
   const allow = process.env.ALLOW_ORIGIN;
   if (!allow) return {};
   const origin = req.headers.origin;
-  if (allow !== '*' && origin !== allow) return {};
+  // one site, or several separated by commas, or * for any
+  const list = allow.split(',').map((x) => x.trim().replace(/\/$/, '')).filter(Boolean);
+  if (!list.includes('*') && !list.includes(origin)) return {};
   return { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS', Vary: 'Origin' };
 }
 
