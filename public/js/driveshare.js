@@ -206,23 +206,37 @@ function loadPicker() {
   return pickerP;
 }
 
-// Resolves with [File] (possibly empty), after downloading what was picked.
-export async function pickFromDrive(session) {
+async function musicFolderId(session) {
+  const f = await findOne(session, `mimeType='${FOLDER}' and trashed=false and appProperties has { key='ms' and value='music' }`, 'id');
+  if (!f) throw new ApiError(0, 'Your MusicStand › Music folder isn’t in Drive yet. Tap Sync and try again.');
+  return f.id;
+}
+
+// Resolves with {files: [File], errors, driveIds: Map(File → Drive id)} after
+// downloading what was picked. With {musicFolder: true} the picker opens in
+// MusicStand › Music, for files added there in Drive.
+export async function pickFromDrive(session, { musicFolder = false } = {}) {
   const token = tokenOf(session);
   const b = busy('Opening Google Drive…');
-  try { await loadPicker(); } finally { b.done(); }
+  let parent = null;
+  try { await loadPicker(); if (musicFolder) parent = await musicFolderId(session); } finally { b.done(); }
   const P = window.google.picker;
   const picked = await new Promise((resolve) => {
-    const mine = new P.DocsView(P.ViewId.DOCS).setIncludeFolders(true).setOwnedByMe(true).setMode(P.DocsViewMode.LIST).setLabel('My Drive');
-    const others = new P.DocsView(P.ViewId.DOCS).setIncludeFolders(true).setOwnedByMe(false).setMode(P.DocsViewMode.LIST).setLabel('Shared with me');
-    const picker = new P.PickerBuilder()
-      .addView(mine).addView(others)
+    const views = [];
+    if (parent) views.push(new P.DocsView(P.ViewId.DOCS).setParent(parent).setIncludeFolders(false).setMode(P.DocsViewMode.LIST).setLabel('MusicStand › Music'));
+    else {
+      views.push(new P.DocsView(P.ViewId.DOCS).setIncludeFolders(true).setOwnedByMe(true).setMode(P.DocsViewMode.LIST).setLabel('My Drive'));
+      views.push(new P.DocsView(P.ViewId.DOCS).setIncludeFolders(true).setOwnedByMe(false).setMode(P.DocsViewMode.LIST).setLabel('Shared with me'));
+    }
+    let builder = new P.PickerBuilder();
+    for (const v of views) builder = builder.addView(v);
+    const picker = builder
       .enableFeature(P.Feature.MULTISELECT_ENABLED)
       .setOAuthToken(token)
       .setDeveloperKey(GOOGLE_API_KEY)
       .setAppId(GOOGLE_APP_ID)
       .setOrigin(location.origin)
-      .setTitle('Choose music to import')
+      .setTitle(parent ? 'Choose the new music in your Music folder' : 'Choose music to import')
       .setSize(Math.min(1051, innerWidth - 20), Math.min(650, innerHeight - 40))
       .setCallback((d) => {
         if (d[P.Response.ACTION] === P.Action.PICKED) resolve(d[P.Response.DOCUMENTS] || []);
@@ -231,19 +245,29 @@ export async function pickFromDrive(session) {
       .build();
     picker.setVisible(true);
   });
-  if (!picked.length) return { files: [], errors: [] };
-  const files = [], errors = [];
+  if (!picked.length) return { files: [], errors: [], driveIds: new Map() };
+  const files = [], errors = [], driveIds = new Map();
   const bz = busy('Downloading from Google Drive…');
   try {
     for (const [k, f] of picked.entries()) {
       bz.set(`Downloading ${k + 1} of ${picked.length}: ${f.name}…`);
       if ((f.mimeType || '').startsWith('application/vnd.google-apps')) { errors.push(`${f.name}: Google Docs/Sheets can’t be imported as music`); continue; }
       try {
+        const info = await g(session, `${DRIVE_API}/files/${f.id}?fields=${q('id,name,appProperties')}`);
+        if ((info.appProperties || {}).ms) { errors.push(`${f.name}: already in your library`); continue; }
         const r = await g(session, `${DRIVE_API}/files/${f.id}?alt=media`, { raw: true });
         const blob = await r.blob();
-        files.push(new File([blob], f.name, { type: f.mimeType || blob.type }));
+        const file = new File([blob], f.name, { type: f.mimeType || blob.type });
+        files.push(file);
+        driveIds.set(file, f.id);
       } catch (e) { errors.push(`${f.name}: ${e.message}`); }
     }
   } finally { bz.done(); }
-  return { files, errors };
+  return { files, errors, driveIds };
+}
+
+// A file put in MusicStand › Music from Drive becomes the piece's own file (it
+// gets MusicStand's labels), so the folder doesn't end up with a second copy.
+export async function adoptDriveFile(session, driveId, docId) {
+  await g(session, `${DRIVE_API}/files/${driveId}?fields=id`, { method: 'PATCH', body: { appProperties: { ms: 'blob', id: docId, b: 'src' } } });
 }

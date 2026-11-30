@@ -8,15 +8,15 @@ import { openScanner } from './scanner.js';
 import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } from './docs.js';
 import { exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage, cleanupInfo, restoreOriginalPages } from './pdftools.js';
 import { openCleanup } from './cleanup.js';
-import { shareDialog, pieceFile, putSharedCopy, pickFromDrive, pickerAvailable } from './driveshare.js';
+import { shareDialog, pieceFile, putSharedCopy, pickFromDrive, pickerAvailable, adoptDriveFile } from './driveshare.js';
 import { initSync, syncNow, syncSoon, lastStatus } from './sync.js';
 import { openSettings } from './account.js';
-import { applyTheme } from './settings.js';
+import { applyTheme, applyDevice } from './settings.js';
 import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, deleteProgram } from './programs.js';
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid } from './ui.js';
 
-export const VERSION = '1.4.1';
+export const VERSION = '1.5.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -285,6 +285,7 @@ function importFlow(folder = currentFolder(), anchor = null) {
     return popMenu(anchor, [
       { label: 'From this device', icon: 'upload', action: () => importFromDevice(folder) },
       { label: 'From Google Drive', icon: 'drive', action: () => importFromDrive(folder) },
+      { label: 'New in my Drive Music folder', icon: 'folderInput', action: () => importFromDriveMusic(folder) },
     ], 'Import music');
   }
   return importFromDevice(folder);
@@ -300,6 +301,40 @@ async function importFromDrive(folder) {
     const { files, errors } = await pickFromDrive(session);
     if (files.length || errors.length) await importPicked(files, folder, errors);
   } catch (e) { toast(e.message, 4500); }
+}
+
+// Files added to MusicStand › Music from Drive's website. PDFs, MusicXML and
+// MIDI become the piece's own file; photos are turned into a PDF as usual.
+async function importFromDriveMusic(folder) {
+  let r;
+  try { r = await pickFromDrive(session, { musicFolder: true }); } catch (e) { return toast(e.message, 4500); }
+  const { files, errors, driveIds } = r;
+  if (!files.length && !errors.length) return;
+  const b = busy('Importing…');
+  const added = [];
+  try {
+    for (const f of files) {
+      const type = detectType(f);
+      if (!type) { errors.push(`${f.name}: not a supported file type`); continue; }
+      b.set(`Importing ${f.name}…`);
+      const { docs, errors: errs } = await importFiles([f], () => {});
+      errors.push(...errs);
+      if (!docs.length) continue;
+      await placeInFolder(docs, folder);
+      added.push(...docs);
+      if (type !== 'image') {
+        // keep the name it has in Drive, so the file isn't renamed under you
+        const d = docs[0];
+        d.title = f.name.replace(/\.[^.]+$/, '').trim() || d.title;
+        await store.putDoc(d);
+        try { await adoptDriveFile(session, driveIds.get(f), d.id); } catch (e) { console.warn('adopt failed', e); }
+      }
+    }
+  } finally { b.done(); }
+  if (errors.length) await modal({ title: added.length ? 'Some files weren’t added' : 'Nothing was added', body: el('ul', {}, errors.map((p) => el('li', {}, p))), buttons: [{ label: 'OK', class: 'primary' }] });
+  if (added.length) toast(`Added ${added.length} piece${added.length > 1 ? 's' : ''}`);
+  syncSoon(500);
+  await showLibrary();
 }
 
 async function importPicked(files, folder, earlier = []) {
@@ -689,9 +724,39 @@ function programRowMenu(prog, anchor, inEditor = false) {
   ], prog.name);
 }
 
+// ---------------- drag and drop ----------------
+// Drop files anywhere on the library to add them (into the folder you're in).
+function setupDragDrop() {
+  const zone = el('div', { class: 'drop-zone', 'aria-hidden': 'true' }, icon('upload'), el('b', {}), el('span', {}));
+  document.body.append(zone);
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  const ready = () => session && screen === 'library' && document.querySelector('.library') && !document.querySelector('.modal-back, .scanner');
+  const show = () => {
+    const f = currentFolder();
+    zone.querySelector('b').textContent = ready() ? 'Drop to add music' : 'Go to the library to add music';
+    zone.querySelector('span').textContent = ready() ? (f ? 'It goes into this folder' : 'PDFs, photos, MusicXML or MIDI') : '';
+    zone.classList.add('on');
+  };
+  const hide = () => { depth = 0; zone.classList.remove('on'); };
+  window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; show(); });
+  window.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = ready() ? 'copy' : 'none'; });
+  window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--depth <= 0) hide(); });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); // never let the browser open the file instead
+    hide();
+    if (!ready()) return toast('Go back to the library to add music');
+    const files = [...e.dataTransfer.files];
+    if (files.length) importPicked(files, currentFolder());
+  });
+}
+
 // ---------------- boot ----------------
 async function boot() {
+  setupDragDrop();
   applyTheme();
+  applyDevice();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('No offline support:', e.message));
   }

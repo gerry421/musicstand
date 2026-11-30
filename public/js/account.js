@@ -1,5 +1,5 @@
 // Settings: page turning + pedal, account, people (admin), sync, storage.
-import { settings, setSetting, keyLabel, DEFAULTS, THEMES, applyTheme } from './settings.js';
+import { settings, setSetting, keyLabel, DEFAULTS, THEMES, applyTheme, applyDevice } from './settings.js';
 import { api, profileKey } from './api.js';
 import { syncNow, lastStatus } from './sync.js';
 import * as store from './store.js';
@@ -108,7 +108,17 @@ export async function openSettings({ session, version, onSignOut, onSwitch, onRe
     });
     themes.append(card);
   }
-  body.append(section('Appearance', themes));
+  const pv = settings().perView;
+  body.append(section('Appearance', themes,
+    el('h4', {}, 'Buttons and layout'),
+    seg([{ label: 'Automatic', value: 'auto' }, { label: 'Touch screen', value: 'touch' }, { label: 'Computer', value: 'computer' }], settings().device,
+      (v) => { setSetting('device', v); applyDevice(); window.dispatchEvent(new Event('resize')); refresh && refresh(); }),
+    el('p', { class: 'hint' }, 'Computer is more compact, for a mouse or trackpad, and shows the library as a grid. Automatic picks for you.'),
+    el('h4', {}, 'Pages on screen'),
+    seg([{ label: 'Automatic', value: 'auto' }, { label: 'One', value: 1 }, { label: 'Two', value: 2 }], pv === 1 || pv === 2 ? pv : 'auto',
+      (v) => { setSetting('perView', v); window.dispatchEvent(new Event('resize')); }),
+    el('p', { class: 'hint' }, 'Automatic shows two pages side by side when the screen is wide (a computer, or a tablet turned sideways with room), and one when it’s upright.'),
+  ));
 
   body.append(section('Display & markings',
     toggle('Trim white margins (bigger music)', 'trim', refresh),

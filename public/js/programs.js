@@ -176,7 +176,7 @@ export async function renderProgramEditor(root, prog, h) {
   );
 
   const head = el('header', { class: 'lib-head' });
-  const list = el('div', { class: 'lib-list', role: 'list' });
+  const list = el('div', { class: 'lib-list prog-list', role: 'list' });
   main.append(head, list);
 
   function itemRow(it, k) {

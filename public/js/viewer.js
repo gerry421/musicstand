@@ -241,6 +241,7 @@ export class Viewer {
   viewMenu(anchor) {
     const s = settings();
     this.popover(anchor, this.menuList([
+      { label: 'Pages: automatic (two when wide)', icon: 'sparkles', on: s.perView !== 1 && s.perView !== 2, action: () => { setSetting('perView', 'auto'); this.layout(); } },
       { label: 'One page', icon: 'file', on: s.perView === 1, action: () => { setSetting('perView', 1); this.layout(); } },
       { label: 'Two pages side by side', icon: 'twoUp', on: s.perView === 2, action: () => { setSetting('perView', 2); this.layout(); } },
       null,
@@ -407,8 +408,16 @@ export class Viewer {
   }
 
   // ---------------- layout & rendering ----------------
+  // pages showing at once: 'auto' shows two when the stage is clearly wider than
+  // tall (a computer screen, a landscape tablet with room), one otherwise
+  perView() {
+    const pv = settings().perView;
+    if (pv === 1 || pv === 2) return pv;
+    const W = this.stage.clientWidth, H = this.stage.clientHeight;
+    return W && H && W / H >= 1.38 && this.seq.length > 1 ? 2 : 1;
+  }
   visible() {
-    const n = settings().perView === 2 ? 2 : 1;
+    const n = this.perView();
     const out = [];
     for (let i = this.page; i < Math.min(this.seq.length, this.page + n); i++) out.push(i);
     return out;
@@ -436,7 +445,8 @@ export class Viewer {
     const n = idx.length;
     let ws;
     if (settings().fitMode === 'width') {
-      const each = (W - 2 * pad - gap * (Math.max(settings().perView, 1) - 1)) / Math.max(settings().perView, 1);
+      const pv = this.perView();
+      const each = (W - 2 * pad - gap * (pv - 1)) / pv;
       ws = asp.map(() => each * this.zoom);
     } else {
       const h = Math.min(H - 2 * pad, (W - 2 * pad - gap * (n - 1)) / asp.reduce((s, a) => s + 1 / a, 0));

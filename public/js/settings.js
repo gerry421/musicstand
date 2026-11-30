@@ -7,7 +7,8 @@ export const DEFAULTS = {
   keysPrev: ['ArrowLeft', 'ArrowUp', 'PageUp'],
   fingerDraw: true,        // in annotate mode, fingers draw (turned off automatically once a Pencil is used)
   pencilSeen: false,
-  perView: 1,              // 1 or 2 pages side by side
+  perView: 'auto',         // 'auto' (two pages when the screen is wide enough), 1 or 2
+  device: 'auto',          // 'auto' | 'touch' | 'computer' — how the controls are sized
   fitMode: 'page',         // 'page' | 'width'
   railsHidden: false,
   nightMode: false,        // inverted pages for dark stages
@@ -36,6 +37,8 @@ let cache = null;
 export function settings() {
   if (!cache) {
     try { cache = { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { cache = { ...DEFAULTS }; }
+    // 1.5: pages per screen follows the screen shape unless chosen since
+    if (!cache.v15) { cache.v15 = true; if (cache.perView === 1) cache.perView = 'auto'; localStorage.setItem(KEY, JSON.stringify(cache)); }
   }
   return cache;
 }
@@ -47,3 +50,18 @@ export function keyLabel(k) {
   const names = { ' ': 'Space', ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', PageDown: 'Page Down', PageUp: 'Page Up', Enter: 'Return' };
   return names[k] || k;
 }
+
+// Touch (tablet) or computer (mouse/trackpad) sizing. "auto" decides from the
+// pointer: a fine pointer that can hover and no touch screen means computer.
+const fineMQ = typeof matchMedia === 'function' ? matchMedia('(hover: hover) and (pointer: fine)') : null;
+const touchMQ = typeof matchMedia === 'function' ? matchMedia('(any-pointer: coarse)') : null;
+export function isComputer() {
+  const d = settings().device;
+  if (d === 'computer') return true;
+  if (d === 'touch') return false;
+  return !!(fineMQ && fineMQ.matches && !(touchMQ && touchMQ.matches));
+}
+export function applyDevice() {
+  document.documentElement.dataset.device = isComputer() ? 'computer' : 'touch';
+}
+fineMQ && fineMQ.addEventListener?.('change', () => { applyDevice(); window.dispatchEvent(new Event('resize')); });
