@@ -93,11 +93,16 @@ export async function syncNow() {
   let changedList = false;
   try {
     const state = await B.state();
+    // folders and programs first: they're tiny, and a problem with one piece
+    // below must never stop them from syncing
+    if (await syncRecs(B, state.recs)) changedList = true;
     const remote = state.docs || {};
     const local = await store.getDocs();
     const lmap = new Map(local.map((d) => [d.id, d]));
     const ids = new Set([...lmap.keys(), ...Object.keys(remote)]);
+    let failed = 0, lastErr = null;
     for (const id of ids) {
+     try {
       let L = lmap.get(id);
       const R = remote[id];
       if (L && !R) {
@@ -153,8 +158,14 @@ export async function syncNow() {
       }
       const A = await store.getAnn(id);
       if (A.dirty || (R.annUpdated || 0) !== (A.serverUpdated || 0)) await syncAnn(B, id);
+     } catch (e) {
+      // one piece failing (a network blip, a damaged file) shouldn't stop the rest
+      if (e && (e.status === 401 || e.status === 0)) throw e; // signed out / offline: stop now
+      console.warn('sync: piece failed', id, e);
+      failed++; lastErr = e;
+     }
     }
-    if (await syncRecs(B, state.recs)) changedList = true;
+    if (failed) throw lastErr;
     status('ok');
   } catch (e) {
     console.warn('sync failed', e);
