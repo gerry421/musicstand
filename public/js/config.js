@@ -1,0 +1,12 @@
+// Settings for whoever hosts this copy of MusicStand.
+//
+// GOOGLE_CLIENT_ID: an OAuth "Web application" client ID from Google Cloud
+// (APIs & Services › Credentials), with this site's address listed under
+// "Authorised JavaScript origins" and "Authorised redirect URIs", and the
+// Google Drive API turned on. Leave it empty to hide the Google Drive option.
+export const GOOGLE_CLIENT_ID = '';
+
+// Only change these for testing.
+export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+export const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+export const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';

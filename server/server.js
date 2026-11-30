@@ -136,10 +136,28 @@ async function listState(u) {
   let ids = [];
   try { ids = await fsp.readdir(dir); } catch {}
   for (const id of ids) {
+    if (id.startsWith('_')) continue;
     const meta = await readJSON(path.join(dir, id, 'meta.json'), null);
     if (!meta) continue;
     const ann = await readJSON(path.join(dir, id, 'ann.json'), null);
     out[id] = { updated: meta.updated || 0, rev: meta.rev || 1, deleted: !!meta.deleted, annUpdated: ann ? ann.updated : 0, title: meta.title };
+  }
+  return out;
+}
+
+const REC_KINDS = ['folders', 'programs'];
+async function listRecs(u) {
+  const out = {};
+  for (const kind of REC_KINDS) {
+    out[kind] = {};
+    const dir = path.join(userDir(u), '_recs', kind);
+    let files = [];
+    try { files = await fsp.readdir(dir); } catch {}
+    for (const f of files) {
+      if (!f.endsWith('.json')) continue;
+      const r = await readJSON(path.join(dir, f), null);
+      if (r) out[kind][r.id] = { updated: r.updated || 0, deleted: !!r.deleted };
+    }
   }
   return out;
 }
@@ -155,7 +173,7 @@ async function copyDoc(fromUser, toUser, id, withAnn) {
     if (f.startsWith('blob-')) await fsp.copyFile(path.join(src, f), path.join(dst, f));
   }
   const now = Date.now();
-  await writeJSON(path.join(dst, 'meta.json'), { ...meta, id: nid, created: now, updated: now, from: fromUser.display || fromUser.username });
+  await writeJSON(path.join(dst, 'meta.json'), { ...meta, id: nid, created: now, updated: now, folder: null, from: fromUser.display || fromUser.username });
   if (withAnn) {
     const ann = await readJSON(path.join(src, 'ann.json'), null);
     if (ann) await writeJSON(path.join(dst, 'ann.json'), { items: Object.fromEntries(Object.values(ann.items || {}).map((it) => [it.id, it])), tomb: {}, updated: now });
@@ -270,7 +288,27 @@ async function handleApi(req, res, url) {
     return err(res, 404, 'Not found');
   }
 
-  if (parts[0] === 'state' && M === 'GET') return send(res, 200, { docs: await listState(me) });
+  if (parts[0] === 'state' && M === 'GET') return send(res, 200, { docs: await listState(me), recs: await listRecs(me) });
+
+  // folders & programs: small JSON records, newest change wins
+  if (parts[0] === 'recs' && REC_KINDS.includes(parts[1]) && parts[2]) {
+    const kind = parts[1], id = parts[2];
+    if (!validId(id)) return err(res, 400, 'Bad id');
+    const dir = path.join(userDir(me), '_recs', kind);
+    const file = path.join(dir, id + '.json');
+    if (M === 'GET') { const r = await readJSON(file, null); return r ? send(res, 200, r) : err(res, 404, 'Not found'); }
+    if (M === 'PUT') {
+      const rec = await readJSONBody(req);
+      rec.id = id;
+      return withLock(file, async () => {
+        await fsp.mkdir(dir, { recursive: true });
+        const old = await readJSON(file, null);
+        if (old && (old.updated || 0) > (rec.updated || 0)) return send(res, 200, old);
+        await writeJSON(file, rec);
+        return send(res, 200, rec);
+      });
+    }
+  }
 
   if (parts[0] === 'docs' && parts[1]) {
     const id = parts[1];

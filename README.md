@@ -23,12 +23,59 @@ Nothing goes through the App Store.
 - View options: one or two pages, fit page or fit width, **trim white margins**
   (makes the music bigger), night mode, and zoom (buttons, pinch, Ctrl+scroll).
 - Exports a PDF with your markings built in, or a clean copy.
+- **Folders.** Organise music into folders inside folders (Orchestra › Winter concert).
+  Import or scan while inside a folder and the music lands there. "Move to folder" works
+  on any piece. Search looks in every folder.
+- **Programs.** A program is a running order for a concert or lesson: page ranges from
+  different pieces, in the order you'll play them (e.g. Meditation pp. 1–3, then Czardas
+  p. 2). Tap **Play** and the pages flow one after another with the pedal or taps. The
+  side rail shows which piece and page you're on, and a banner names each new piece as
+  you reach it. Markings belong to the piece, so a mark made during a program also shows
+  when the piece is opened on its own, and the reverse. Add pages from the program
+  screen, or from inside any piece with More › "Add page to a program". Export a whole
+  program as one PDF, which works as a concert binder.
 - **Accounts:** each person gets their own library and markings, kept on your server
   and synced to every device they sign in on. An admin adds people. "Send a copy to…"
   gives a piece (with or without your markings) to someone else's library.
 - **Works offline.** Music already on a device opens with no internet, and changes sync
   when it's back online. Markings from two devices merge, so nothing is lost.
 - **Thumb-friendly.** Every control sits in a rail at the left or right edge.
+
+## Where the music is kept
+
+The sign-in screen offers three choices:
+
+1. **Google Drive** (recommended). Each person taps *Continue with Google Drive* and
+   signs in with their own Google account. Nothing needs sharing or setting up. MusicStand
+   makes a `MusicStand` folder in their Drive:
+   - `MusicStand/Music/` holds the pieces as normal PDFs, named after the piece, so they
+     can be opened anywhere.
+   - `MusicStand/App data/` holds small files for markings, folders and programs.
+
+   It asks only for Google's `drive.file` permission, so it can see the files it made
+   and nothing else. Everything also stays on each device, so music opens offline.
+   Google's sign-in for web apps lasts about an hour. After that, the Sync button reads
+   **Reconnect**, and one tap fixes it. Music that started "on this device only" can be
+   copied into Drive the first time someone connects.
+2. **This device only.** No account; the music lives in that browser.
+3. **A MusicStand server** (below), for a family or studio that wants its own server,
+   with "Send a copy to…" between people.
+
+### One-time Google setup (for whoever hosts the app)
+Google only lets registered web apps use Drive. This is free and takes about 10 minutes:
+1. Go to https://console.cloud.google.com, create a project (e.g. "MusicStand") and
+   enable the **Google Drive API** for it.
+2. **Google Auth Platform › Branding:** app name "MusicStand", your email.
+   **Audience:** External, then **Publish app**. The only permission used is
+   `drive.file`, which Google treats as non-sensitive, so there's no review process.
+   **Data access:** add the scope `.../auth/drive.file`.
+3. **Clients › Create client › Web application**:
+   - Authorised JavaScript origins: `https://gerry421.github.io`
+   - Authorised redirect URIs: `https://gerry421.github.io/musicstand/`
+4. Put the client ID into `public/js/config.js` (`GOOGLE_CLIENT_ID`) and push.
+
+Anyone else can use this same copy with their own Google account. Someone hosting their
+own copy repeats these steps with their own address.
 
 ## Use it right away: GitHub Pages
 

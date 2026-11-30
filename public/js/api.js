@@ -12,6 +12,7 @@ export function setSession(s) {
 }
 export function profileKey(s = getSession()) {
   if (!s || s.local) return 'local';
+  if (s.mode === 'drive') return `${s.user.username}@drive`;
   let host = s.server || location.host;
   try { host = new URL(s.server || location.origin).host; } catch {}
   return `${s.user.username}@${host}`;

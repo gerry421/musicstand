@@ -1,71 +1,51 @@
-// App shell: sign-in, library, viewer, and the menus that tie them together.
+// App shell: sign-in, library (folders + programs), viewer, and the menus that tie
+// them together.
 import * as store from './store.js';
 import { api, getSession, setSession, profileKey, defaultServer, STATIC_HOST } from './api.js';
-import { renderLibrary, setSyncState } from './library.js';
+import { renderLibrary, setSyncState, currentFolder, setCurrentFolder, setLibraryView, folderPath } from './library.js';
 import { Viewer } from './viewer.js';
 import { openScanner } from './scanner.js';
 import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } from './docs.js';
-import { exportPdf, appendImages, appendPdf, rotatePage, deletePage, movePage } from './pdftools.js';
+import { exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage } from './pdftools.js';
 import { initSync, syncNow, syncSoon, lastStatus } from './sync.js';
 import { openSettings } from './account.js';
-import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload } from './ui.js';
+import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, deleteProgram } from './programs.js';
+import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
+import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid } from './ui.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
+let screen = 'library'; // 'library' | 'viewer' | 'program'
+let editingProgram = null;
 
-// ---------------- popover menu (used for the ⋯ buttons) ----------------
-let openPop = null;
-export function popMenu(anchor, items, title) {
-  closePop();
-  const p = el('div', { class: 'popover' });
-  if (title) p.append(el('div', { class: 'pop-title' }, title));
-  p.append(el('div', { class: 'menu' }, items.filter((x) => x !== undefined).map((it) => {
-    if (!it) return el('hr');
-    const b = el('button', { class: 'mitem' + (it.danger ? ' danger' : ''), type: 'button' }, it.icon ? icon(it.icon) : null, el('span', {}, it.label));
-    b.addEventListener('click', () => { closePop(); it.action(); });
-    return b;
-  })));
-  document.body.append(p);
-  const ar = anchor.getBoundingClientRect();
-  const pr = p.getBoundingClientRect();
-  p.style.top = Math.max(8, Math.min(window.innerHeight - pr.height - 8, ar.top + ar.height / 2 - pr.height / 2)) + 'px';
-  if (ar.left > window.innerWidth / 2) p.style.right = (window.innerWidth - ar.left + 8) + 'px';
-  else p.style.left = (ar.right + 8) + 'px';
-  const away = (e) => { if (!p.contains(e.target)) { e.stopPropagation(); closePop(); } };
-  setTimeout(() => document.addEventListener('pointerdown', away, true), 0);
-  openPop = { p, away };
-}
-function closePop() {
-  if (!openPop) return;
-  openPop.p.remove();
-  document.removeEventListener('pointerdown', openPop.away, true);
-  openPop = null;
-}
-
-// ---------------- sign-in ----------------
+// ---------------- people remembered on this device ----------------
 function remembered() {
   try { return JSON.parse(localStorage.getItem('musicstand.people')) || {}; } catch { return {}; }
 }
 function remember(s) {
   const r = remembered();
-  r[s.user.username] = s;
+  r[profileKey(s)] = s;
   localStorage.setItem('musicstand.people', JSON.stringify(r));
 }
-export function forget(username) {
+export function forget(s) {
   const r = remembered();
-  delete r[username];
+  delete r[profileKey(s)];
+  delete r[s.user?.username]; // older entries
   localStorage.setItem('musicstand.people', JSON.stringify(r));
 }
 
+// ---------------- sign-in ----------------
 async function showLogin(message) {
   if (viewer) { await viewer.close(); viewer = null; }
-  let server = localStorage.getItem('musicstand.server') || defaultServer();
+  let server = localStorage.getItem('musicstand.server') || (STATIC_HOST ? '' : defaultServer());
   let status = null;
-  if (server) { try { status = await api('/api/status', { server, session: null, timeout: 8000 }); status._server = server; } catch {} }
-  const noServer = !server;
+  if (server) { try { status = await api('/api/status', { server, session: null, timeout: 6000 }); status._server = server; } catch {} }
   const people = Object.values(remembered());
+  const hasDrive = driveAvailable();
+  // when this copy is served by a MusicStand server, that's the main way in
+  const serverFirst = !!status && !STATIC_HOST && server === defaultServer();
 
   const user = el('input', { class: 'field', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Name' });
   const pass = el('input', { class: 'field', type: 'password', autocomplete: 'current-password', placeholder: 'Password' });
@@ -76,59 +56,92 @@ async function showLogin(message) {
   const submit = async () => {
     msg.textContent = '';
     server = srv.value.trim().replace(/\/$/, '') || defaultServer();
-    if (!server && STATIC_HOST) { msg.textContent = 'Enter your MusicStand server address first (under “Server address”).'; return; }
+    if (!server) { msg.textContent = 'Enter the server’s address first.'; return; }
     localStorage.setItem('musicstand.server', server);
     try {
       let first = setup;
-      if (!status || server !== (status._server || defaultServer())) {
+      if (!status || server !== status._server) {
         const st = await api('/api/status', { server, session: null, timeout: 10000 });
         first = !st.hasUsers;
         if (first && !(await confirmBox('New server', 'This server has no accounts yet. Create the first account (the administrator) with this name and password?', 'Create account'))) return;
       }
       const r = await api(first ? '/api/setup' : '/api/login', { method: 'POST', body: { username: user.value.trim(), password: pass.value }, server, session: null });
-      const s = { server, token: r.token, user: r.user };
-      setSession(s); remember(s);
-      startApp(s);
+      await enter({ mode: 'server', server, token: r.token, user: r.user });
     } catch (e) { msg.textContent = e.message || 'Could not sign in'; }
   };
   pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
 
-  const peopleRow = people.length ? el('div', { class: 'people' },
-    el('div', { class: 'people-title' }, 'On this device'),
-    ...people.map((p) => {
-      const b = el('button', { class: 'person', type: 'button' }, icon('user'), el('span', {}, p.user.display || p.user.username));
-      b.addEventListener('click', async () => {
-        try { await api('/api/me', { session: p, timeout: 8000 }); setSession(p); startApp(p); }
-        catch (e) {
-          if (e.status === 401) { forget(p.user.username); user.value = p.user.username; pass.focus(); msg.textContent = 'Please enter your password again.'; }
-          else { setSession(p); startApp(p); } // offline: open the downloaded music
-        }
-      });
-      return b;
-    })) : null;
+  const personBtn = (p) => {
+    const label = p.local ? 'This device only' : p.user.display || p.user.username;
+    const sub = p.local ? '' : p.mode === 'drive' ? `Google Drive · ${p.user.username}` : `Server · ${new URL(p.server || location.origin).host}`;
+    const b = el('button', { class: 'person', type: 'button' }, icon(p.mode === 'drive' ? 'drive' : 'user'),
+      el('span', { class: 'person-text' }, el('span', {}, label), sub ? el('span', { class: 'hint' }, sub) : null));
+    b.addEventListener('click', async () => {
+      if (p.mode === 'server') {
+        try { await api('/api/me', { session: p, timeout: 8000 }); }
+        catch (e) { if (e.status === 401) { forget(p); user.value = p.user.username; pass.focus(); msg.textContent = 'Please enter your password again.'; return; } }
+      }
+      // Drive sign-ins are refreshed from the Sync button, so the music opens even offline.
+      setSession(p); startApp(p);
+    });
+    return b;
+  };
+  const peopleRow = people.length ? el('div', { class: 'people' }, el('div', { class: 'people-title' }, 'On this device'), ...people.map(personBtn)) : null;
 
-  const local = el('button', { class: noServer ? 'mbtn primary local-big' : 'linkish', type: 'button' }, noServer ? 'Use on this device' : 'Use without an account (this device only)');
-  local.addEventListener('click', () => { const s = { local: true, user: { username: 'local', display: 'This device' } }; setSession(s); startApp(s); });
+  const googleBtn = hasDrive ? el('button', { class: 'mbtn primary big-choice', type: 'button' }, icon('drive'),
+    el('span', { class: 'choice-text' }, el('b', {}, 'Continue with Google Drive'), el('small', {}, 'Your music is kept in your own Google Drive and syncs between your devices'))) : null;
+  if (googleBtn) googleBtn.addEventListener('click', () => startGoogleSignIn());
 
-  const advanced = el('details', { class: 'server-box' }, el('summary', {}, 'Server address'), srv);
-  if (!status || noServer) advanced.open = true;
+  const localBtn = el('button', { class: 'mbtn big-choice secondary-choice', type: 'button' }, icon('file'),
+    el('span', { class: 'choice-text' }, el('b', {}, 'Use on this device only'), el('small', {}, 'No account. Music stays in this browser')));
+  localBtn.addEventListener('click', () => enter({ local: true, user: { username: 'local', display: 'This device' } }));
+
+  const serverBox = el('details', { class: 'server-box' + (serverFirst ? ' main' : '') },
+    el('summary', {}, serverFirst ? 'Sign in' : 'Use a MusicStand server instead'),
+    setup ? el('p', {}, 'This server has no accounts yet. The first one you create will be the administrator.') : null,
+    !serverFirst ? el('label', { class: 'field-label' }, 'Server address', srv) : null,
+    user, pass, msg,
+    el('div', { class: 'login-buttons' }, el('span'),
+      Object.assign(el('button', { class: 'mbtn primary', type: 'button' }, setup ? 'Create account' : 'Sign in'), { onclick: submit })));
+  if (serverFirst || message || (!hasDrive && STATIC_HOST && server)) serverBox.open = true;
 
   app.replaceChildren(el('div', { class: 'login' },
     el('div', { class: 'login-card' },
       el('img', { src: 'icons/icon-192.png', class: 'login-logo', alt: '' }),
       el('h1', {}, 'MusicStand'),
-      setup ? el('p', {}, 'Welcome! Create the first account. It will be the administrator and can add everyone else.') : null,
-      noServer ? el('p', {}, 'To share music between your devices and with other people, enter your MusicStand server address below and sign in. Or just use it on this device.') : null,
-      !status && !noServer ? el('p', { class: 'warn' }, 'Can’t reach the music server right now. Check the address below, or use the app on this device only.') : null,
+      message && !serverBox.open ? el('p', { class: 'login-msg' }, message) : null,
       peopleRow,
-      noServer ? local : null,
-      noServer ? el('h2', { class: 'login-sub' }, 'Sign in to a server') : null,
-      user, pass, msg,
-      el('div', { class: 'login-buttons' },
-        el('span'),
-        Object.assign(el('button', { class: 'mbtn primary', type: 'button' }, setup ? 'Create account' : 'Sign in'), { onclick: submit })),
-      advanced,
-      noServer ? null : local)));
+      serverFirst ? serverBox : null,
+      googleBtn,
+      localBtn,
+      serverFirst ? null : serverBox)));
+}
+
+async function enter(s) {
+  const firstTime = !s.local && !remembered()[profileKey(s)];
+  setSession(s);
+  if (!s.local) remember(s);
+  if (firstTime) await offerLocalMusic(s);
+  await startApp(s);
+}
+
+// Someone who started with "this device only" can bring that music into their account.
+async function offerLocalMusic(s) {
+  await store.openStore(profileKey(s));
+  if (!(await store.profileHasMusic('local'))) return;
+  const where = s.mode === 'drive' ? 'your Google Drive' : 'your account';
+  if (!(await confirmBox('Bring your music along?', `There is music saved on this device without an account. Copy it into ${where} so it’s on all your devices?`, 'Copy it'))) return;
+  const b = busy('Copying your music…');
+  try { const n = await store.copyProfileInto('local'); toast(`Copied ${n} piece${n === 1 ? '' : 's'}`); } finally { b.done(); }
+}
+
+// Back from Google's sign-in page.
+async function finishGoogle(ret) {
+  if (ret.error) { showLogin(ret.error); return; }
+  let who;
+  try { who = await whoAmI(ret.token); } catch (e) { showLogin(e.message); return; }
+  const s = { mode: 'drive', token: ret.token, exp: ret.exp, user: who };
+  await enter(s);
 }
 
 // ---------------- app ----------------
@@ -137,11 +150,12 @@ async function startApp(s) {
   await store.openStore(profileKey(s));
   initSync({
     status: (state, msg) => setSyncState({ state, msg }),
-    docsChanged: () => { if (!viewer) showLibrary(); },
-    annChanged: (id) => { if (viewer && viewer.doc.id === id) viewer.refreshAnn(); },
+    docsChanged: () => refreshScreen(),
+    recsChanged: () => refreshScreen(),
+    annChanged: (id) => { if (viewer) viewer.refreshAnn(id); },
     docChanged: async (id, what) => {
-      if (!viewer || viewer.doc.id !== id) return;
-      if (what === 'deleted') { toast('This piece was deleted on another device'); await viewer.close(); }
+      if (!viewer || !viewer.docsInUse().some((d) => d.id === id)) return;
+      if (what === 'deleted' && !viewer.program) { toast('This piece was deleted on another device'); await viewer.close(); }
       else viewer.reload();
     },
   });
@@ -149,8 +163,24 @@ async function startApp(s) {
   if (!s.local) syncNow();
 }
 
+function refreshScreen() {
+  if (screen === 'library') showLibrary();
+  else if (screen === 'program' && editingProgram) store.getRec('programs', editingProgram.id).then((p) => p && !p.deleted && openProgramEditor(p));
+}
+
+function syncClicked() {
+  if (lastStatus.state === 'signedout') {
+    if (session.mode === 'drive') startGoogleSignIn({ email: session.user.email || session.user.username, purpose: 'reconnect' });
+    else showLogin('Please sign in again.');
+  } else syncNow();
+}
+
+const settingsArgs = (refresh) => ({ session, version: VERSION, onSignOut: signOut, onSwitch: switchPerson, onReconnect: () => startGoogleSignIn({ email: session.user.username, purpose: 'reconnect' }), refresh });
+
 async function showLibrary() {
   closePop();
+  screen = 'library';
+  editingProgram = null;
   const name = session.local ? 'My music' : `${session.user.display || session.user.username}’s music`;
   await renderLibrary(app, {
     title: name,
@@ -159,39 +189,99 @@ async function showLibrary() {
     onOpen: openPiece,
     onImport: importFlow,
     onScan: scanFlow,
-    onSettings: () => openSettings({ session, version: VERSION, onSignOut: signOut, onSwitch: switchPerson, refresh: showLibrary }),
-    onSync: () => { if (lastStatus.state === 'signedout') showLogin('Please sign in again.'); else syncNow(); },
     onRowMenu: rowMenu,
+    onFolderMenu: folderMenu,
+    onNewFolder: newFolder,
+    onProgramOpen: openProgramEditor,
+    onProgramMenu: programRowMenu,
+    onNewProgram: async () => {
+      const n = await ask('Name the program', '', { placeholder: 'e.g. Spring Concert 2027', okLabel: 'Create' });
+      if (!n || !n.trim()) return;
+      const p = newProgram(n.trim());
+      await saveProgram(p);
+      syncSoon(800);
+      openProgramEditor(p);
+    },
+    onSettings: () => openSettings(settingsArgs(showLibrary)),
+    onSync: syncClicked,
   });
+}
+
+function viewerHooks() {
+  return {
+    onClose: () => {
+      viewer = null;
+      if (editingProgram) openProgramEditor(editingProgram); else showLibrary();
+    },
+    onAnnChange: () => syncSoon(),
+    pageMenu: (v, anchor) => pieceMenu(v.curDoc(), anchor, v),
+    programMenu: (v, anchor) => programPlayMenu(v, anchor),
+  };
 }
 
 async function openPiece(doc) {
   closePop();
+  screen = 'viewer';
+  editingProgram = null;
   store.kvSet('opened:' + doc.id, Date.now());
-  viewer = new Viewer(app, doc, {
-    onClose: () => { viewer = null; showLibrary(); },
-    onAnnChange: () => syncSoon(),
-    pageMenu: (v, anchor) => pieceMenu(v.doc, anchor, v),
-  });
+  viewer = new Viewer(app, { doc }, viewerHooks());
   try { await viewer.init(); } catch (e) { console.error(e); toast('Could not open: ' + e.message); viewer = null; showLibrary(); }
 }
 
-async function signOut() {
-  try { if (!session.local) await api('/api/logout', { method: 'POST' }); } catch {}
-  if (!session.local) forget(session.user.username);
+async function playProgram(prog, startItem = 0) {
+  closePop();
+  const docs = new Map((await store.getDocs()).filter((d) => !d.deleted).map((d) => [d.id, d]));
+  const playable = prog.items.filter((it) => docs.has(it.doc));
+  if (!playable.length) { toast(prog.items.length ? 'The music in this program isn’t on this device yet' : 'Add some music to the program first'); return; }
+  screen = 'viewer';
+  editingProgram = prog;
+  store.kvSet('opened:p:' + prog.id, Date.now());
+  viewer = new Viewer(app, { program: prog, docs }, viewerHooks());
+  try {
+    await viewer.init();
+    if (startItem > 0) {
+      const i = viewer.seq.findIndex((e) => e.item >= startItem);
+      if (i >= 0) viewer.goTo(i);
+    }
+  } catch (e) { console.error(e); toast('Could not open: ' + e.message); viewer = null; openProgramEditor(prog); }
+}
+
+async function openProgramEditor(prog) {
+  closePop();
+  screen = 'program';
+  editingProgram = prog;
+  setLibraryView('programs');
+  await renderProgramEditor(app, prog, {
+    onBack: () => { editingProgram = null; showLibrary(); },
+    onPlay: playProgram,
+    onMenu: (p, anchor) => programRowMenu(p, anchor, true),
+    onChanged: () => syncSoon(),
+  });
+}
+
+async function signOut(wipe) {
+  try { if (session.mode === 'server') await api('/api/logout', { method: 'POST' }); } catch {}
+  if (wipe) await store.deleteStore(profileKey(session));
+  if (!session.local) forget(session);
   setSession(null);
   showLogin();
 }
 function switchPerson() { setSession(null); showLogin(); }
 
 // ---------------- importing ----------------
-async function importFlow() {
+async function placeInFolder(docs, folder) {
+  if (!folder) return;
+  for (const d of docs) { d.folder = folder; await store.putDoc(d); }
+}
+
+async function importFlow(folder = currentFolder()) {
   const files = await pickFiles({ accept: ACCEPT, multiple: true });
   if (!files.length) return;
   const unknown = files.filter((f) => !detectType(f));
   const b = busy('Importing…');
   try {
     const { docs, errors } = await importFiles(files.filter((f) => detectType(f)), (m) => b.set(m));
+    await placeInFolder(docs, folder);
     b.done();
     const problems = [...errors, ...unknown.map((f) => `${f.name}: not a supported file type`)];
     if (problems.length) await modal({ title: 'Some files could not be imported', body: el('ul', {}, problems.map((p) => el('li', {}, p))), buttons: [{ label: 'OK', class: 'primary' }] });
@@ -202,7 +292,7 @@ async function importFlow() {
   } catch (e) { b.done(); toast('Import failed: ' + e.message); }
 }
 
-function scanFlow() {
+function scanFlow(folder = currentFolder()) {
   // must stay synchronous until the camera opens (iPad requires a direct tap)
   openScanner({ title: 'Scan new music' }).then(async (pages) => {
     if (!pages || !pages.length) return;
@@ -210,12 +300,87 @@ function scanFlow() {
     const b = busy('Saving PDF…');
     try {
       const doc = await importImagePages(pages, title.trim() || 'Scanned music');
+      await placeInFolder([doc], folder);
       b.done();
       syncSoon(500);
       await showLibrary();
       openPiece(doc);
     } catch (e) { b.done(); toast('Could not save: ' + e.message); }
   });
+}
+
+// ---------------- folders ----------------
+async function newFolder(parent = currentFolder()) {
+  const name = await ask('New folder', '', { placeholder: 'e.g. Orchestra, Solos, Lessons', okLabel: 'Create' });
+  if (!name || !name.trim()) return null;
+  const now = Date.now();
+  const f = { id: uid(), name: name.trim(), parent: parent || null, created: now, updated: now, deleted: false };
+  await store.putRec('folders', f);
+  syncSoon(800);
+  if (screen === 'library') showLibrary();
+  return f;
+}
+
+// Pick a folder. `exclude` hides a folder and everything inside it (can't move a folder into itself).
+async function chooseFolder(title, { exclude = null, current = undefined } = {}) {
+  const folders = (await store.getRecs('folders')).filter((f) => !f.deleted);
+  const kids = (pid) => folders.filter((f) => (f.parent || null) === pid).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const list = el('div', { class: 'choices folder-pick' });
+  const add = (f, depth) => {
+    if (exclude && f && f.id === exclude) return;
+    const b = el('button', { class: 'choice' + ((f ? f.id : null) === current ? ' on' : ''), type: 'button', style: { paddingLeft: 16 + depth * 26 + 'px' } },
+      icon(f ? 'folder' : 'library'), el('span', {}, f ? f.name : 'Top level (no folder)'));
+    b.addEventListener('click', () => b.closest('.modal-back')._close({ id: f ? f.id : null }));
+    list.append(b);
+    for (const k of kids(f ? f.id : null)) add(k, depth + 1);
+  };
+  add(null, 0);
+  const nb = el('button', { class: 'choice new', type: 'button' }, icon('folderPlus'), el('span', {}, 'New folder…'));
+  nb.addEventListener('click', () => nb.closest('.modal-back')._close('new'));
+  list.append(nb);
+  const r = await modal({ title, body: list, buttons: [{ label: 'Cancel', class: 'secondary', value: null }] });
+  if (r === 'new') { const f = await newFolder(null); return f ? { id: f.id } : null; }
+  return r || null;
+}
+
+async function movePieceToFolder(doc) {
+  const r = await chooseFolder(`Move “${doc.title}” to…`, { current: doc.folder || null });
+  if (!r) return;
+  doc.folder = r.id;
+  doc.updated = Date.now();
+  await store.putDoc(doc);
+  syncSoon(800);
+  const f = r.id ? (await store.getRec('folders', r.id))?.name : 'the top level';
+  toast(`Moved to ${f}`);
+  if (screen === 'library') showLibrary();
+}
+
+function folderMenu(f, anchor) {
+  popMenu(anchor, [
+    { label: 'Rename', icon: 'rename', action: async () => {
+      const n = await ask('Rename folder', f.name, { okLabel: 'Rename' });
+      if (!n || !n.trim()) return;
+      f.name = n.trim(); f.updated = Date.now();
+      await store.putRec('folders', f); syncSoon(800); showLibrary();
+    } },
+    { label: 'Move folder to…', icon: 'folderInput', action: async () => {
+      const r = await chooseFolder(`Move “${f.name}” into…`, { exclude: f.id, current: f.parent || null });
+      if (!r) return;
+      f.parent = r.id; f.updated = Date.now();
+      await store.putRec('folders', f); syncSoon(800); showLibrary();
+    } },
+    null,
+    { label: 'Delete folder', icon: 'trash', danger: true, action: async () => {
+      if (!(await confirmBox(`Delete “${f.name}”?`, 'Only the folder goes. The music and folders inside it move up one level.', 'Delete folder', true))) return;
+      const now = Date.now();
+      for (const d of await store.getDocs()) if (d.folder === f.id) { d.folder = f.parent || null; d.updated = now; await store.putDoc(d); }
+      for (const sub of await store.getRecs('folders')) if (sub.parent === f.id && !sub.deleted) { sub.parent = f.parent || null; sub.updated = now; await store.putRec('folders', sub); }
+      f.deleted = true; f.updated = now;
+      await store.putRec('folders', f);
+      if (currentFolder() === f.id) setCurrentFolder(f.parent || null);
+      syncSoon(800); showLibrary();
+    } },
+  ], f.name);
 }
 
 // ---------------- piece actions ----------------
@@ -226,8 +391,10 @@ async function rename(doc, v) {
   doc.updated = Date.now();
   await store.putDoc(doc);
   syncSoon(500);
-  if (!v) showLibrary();
+  if (v) v.updateLabel(); else showLibrary();
 }
+
+const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '-');
 
 async function exportMarked(doc, withAnnotations) {
   const b = busy('Making PDF…');
@@ -236,7 +403,18 @@ async function exportMarked(doc, withAnnotations) {
     const ann = await store.getAnn(doc.id);
     const blob = await exportPdf(doc, ann, { withAnnotations });
     b.done();
-    await shareOrDownload(blob, `${doc.title.replace(/[\\/:*?"<>|]+/g, '-')}${withAnnotations ? '' : ' (clean)'}.pdf`);
+    await shareOrDownload(blob, `${safeName(doc.title)}${withAnnotations ? '' : ' (clean)'}.pdf`);
+  } catch (e) { b.done(); console.error(e); toast('Export failed: ' + e.message); }
+}
+
+async function exportProgramPdf(prog) {
+  const b = busy('Making the program PDF…');
+  try {
+    await flushViewer();
+    const docs = new Map((await store.getDocs()).filter((d) => !d.deleted).map((d) => [d.id, d]));
+    const blob = await exportProgram(prog, docs);
+    b.done();
+    await shareOrDownload(blob, `${safeName(prog.name)}.pdf`);
   } catch (e) { b.done(); console.error(e); toast('Export failed: ' + e.message); }
 }
 
@@ -244,7 +422,7 @@ async function shareOriginal(doc) {
   const blob = await store.getBlob(doc.id + ':src');
   if (!blob) return toast('The original file isn’t on this device yet');
   const ext = { pdf: 'pdf', musicxml: 'musicxml', mxl: 'mxl', midi: 'mid' }[doc.srcType] || 'bin';
-  await shareOrDownload(blob, `${doc.title.replace(/[\\/:*?"<>|]+/g, '-')}.${ext}`);
+  await shareOrDownload(blob, `${safeName(doc.title)}.${ext}`);
 }
 
 async function flushViewer() { if (viewer) await viewer.save(); }
@@ -259,7 +437,7 @@ async function editPdf(doc, v, label, fn) {
     await rebuildDerived(fresh);
     b.done();
     syncSoon(500);
-    if (v) await v.reload(fresh); else showLibrary();
+    if (v) await v.reload({ doc: fresh }); else showLibrary();
   } catch (e) { b.done(); console.error(e); toast(e.message); }
 }
 
@@ -284,7 +462,7 @@ function addPages(doc, v, anchor) {
 }
 
 async function sendCopyFlow(doc) {
-  if (session.local) return;
+  if (session.mode !== 'server') return;
   let users;
   try { users = (await api('/api/users')).users.filter((u) => u.username !== session.user.username); }
   catch { return toast('Need a connection to the server for that'); }
@@ -317,7 +495,9 @@ async function sendCopyFlow(doc) {
 }
 
 async function deletePiece(doc) {
-  if (!(await confirmBox('Delete this piece?', `“${doc.title}” and its markings will be removed${session.local ? '' : ' from all your devices'}.`, 'Delete', true))) return;
+  const progs = (await store.getRecs('programs')).filter((p) => !p.deleted && p.items.some((i) => i.doc === doc.id));
+  const extra = progs.length ? ` It will also be left out of ${progs.length === 1 ? `the program “${progs[0].name}”` : `${progs.length} programs`}.` : '';
+  if (!(await confirmBox('Delete this piece?', `“${doc.title}” and its markings will be removed${session.local ? '' : ' from all your devices'}.${extra}`, 'Delete', true))) return;
   if (session.local) await deletePieceLocal(doc.id);
   else {
     doc.deleted = true; doc.updated = Date.now();
@@ -325,6 +505,7 @@ async function deletePiece(doc) {
     await store.deleteBlobs(doc.id);
     syncSoon(300);
   }
+  for (const p of progs) { p.items = p.items.filter((i) => i.doc !== doc.id); await saveProgram(p); }
   showLibrary();
 }
 
@@ -332,21 +513,31 @@ function rowMenu(doc, anchor) {
   popMenu(anchor, [
     { label: 'Open', icon: 'file', action: () => openPiece(doc) },
     { label: 'Rename', icon: 'rename', action: () => rename(doc) },
+    { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
+    { label: 'Add to a program…', icon: 'listPlus', action: async () => { if (await addToProgram(doc)) syncSoon(800); } },
     doc.kind === 'pdf' ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, null, anchor) } : undefined,
     { label: 'Export PDF with markings', icon: 'share', action: () => exportMarked(doc, true) },
     { label: doc.kind === 'pdf' ? 'Export clean PDF' : 'Export original file', icon: 'download', action: () => (doc.kind === 'pdf' ? exportMarked(doc, false) : shareOriginal(doc)) },
-    session.local ? undefined : { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) },
+    session.mode === 'server' ? { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) } : undefined,
     null,
     { label: 'Delete', icon: 'trash', danger: true, action: () => deletePiece(doc) },
   ], doc.title);
 }
 
 function pieceMenu(doc, anchor, v) {
-  const pg = v.page;
+  const pg = v.curPg();
   const isPdf = doc.kind === 'pdf';
   popMenu(anchor, [
+    { label: `Add page ${pg + 1} to a program…`, icon: 'listPlus', action: async () => { await v.save(); if (await addToProgram(doc, { from: pg, to: pg })) syncSoon(800); } },
+    { label: 'Add pages to a program…', icon: 'listMusic', action: async () => {
+      await v.save();
+      const prog = await addToProgram(doc);
+      if (prog) syncSoon(800);
+    } },
+    null,
     { label: 'Export PDF with markings', icon: 'share', action: () => exportMarked(doc, true) },
     { label: 'Rename', icon: 'rename', action: () => rename(doc, v) },
+    { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
     isPdf ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, v, anchor) } : undefined,
     isPdf ? { label: `Rotate page ${pg + 1}`, icon: 'rotate', action: () => editPdf(doc, v, 'Rotating…', () => rotatePage(doc, pg)) } : undefined,
     isPdf && pg > 0 ? { label: `Move page ${pg + 1} earlier`, icon: 'left', action: () => editPdf(doc, v, 'Moving…', async () => { await movePage(doc, pg, pg - 1); v.page = pg - 1; }) } : undefined,
@@ -354,10 +545,47 @@ function pieceMenu(doc, anchor, v) {
     isPdf && doc.pageCount > 1 ? { label: `Delete page ${pg + 1}`, icon: 'trash', danger: true, action: async () => {
       if (await confirmBox(`Delete page ${pg + 1}?`, 'The page and its markings will be removed from this piece.', 'Delete page', true)) editPdf(doc, v, 'Deleting page…', () => deletePage(doc, pg));
     } } : undefined,
-    session.local ? undefined : { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) },
+    session.mode === 'server' ? { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) } : undefined,
     null,
-    { label: 'Settings', icon: 'settings', action: () => openSettings({ session, version: VERSION, onSignOut: signOut, onSwitch: switchPerson, refresh: () => v.layout() }) },
+    { label: 'Settings', icon: 'settings', action: () => openSettings(settingsArgs(() => v.layout())) },
   ], doc.title);
+}
+
+// "More" while a program is playing
+function programPlayMenu(v, anchor) {
+  const prog = v.program;
+  const doc = v.curDoc();
+  popMenu(anchor, [
+    { label: 'Edit this program', icon: 'listMusic', action: () => v.close() },
+    { label: 'Export program as one PDF', icon: 'share', action: () => exportProgramPdf(prog) },
+    null,
+    { label: `Open “${doc.title}” on its own`, icon: 'file', action: async () => { const d = doc; await v.save(); editingProgram = null; viewer.hooks.onClose = () => {}; await viewer.close(); viewer = null; openPiece(d); } },
+    { label: 'Settings', icon: 'settings', action: () => openSettings(settingsArgs(() => v.layout())) },
+  ], prog.name);
+}
+
+function programRowMenu(prog, anchor, inEditor = false) {
+  popMenu(anchor, [
+    { label: 'Play', icon: 'play', action: () => playProgram(prog, 0) },
+    inEditor ? undefined : { label: 'Edit', icon: 'listMusic', action: () => openProgramEditor(prog) },
+    { label: 'Rename', icon: 'rename', action: async () => {
+      const n = await ask('Rename program', prog.name, { okLabel: 'Rename' });
+      if (!n || !n.trim()) return;
+      prog.name = n.trim(); await saveProgram(prog); syncSoon(800);
+      if (inEditor) openProgramEditor(prog); else showLibrary();
+    } },
+    { label: 'Export as one PDF', icon: 'share', action: () => exportProgramPdf(prog) },
+    { label: 'Duplicate', icon: 'copy', action: async () => {
+      const p = newProgram(prog.name + ' (copy)');
+      p.items = prog.items.map((i) => ({ ...i, id: uid() }));
+      await saveProgram(p); syncSoon(800);
+      if (inEditor) openProgramEditor(p); else showLibrary();
+    } },
+    null,
+    { label: 'Delete program', icon: 'trash', danger: true, action: async () => {
+      if (await deleteProgram(prog)) { syncSoon(800); editingProgram = null; showLibrary(); }
+    } },
+  ], prog.name);
 }
 
 // ---------------- boot ----------------
@@ -368,6 +596,8 @@ async function boot() {
   // stop iPad Safari from zooming the whole app on double-tap / pinch
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+  const ret = takeGoogleRedirect();
+  if (ret) return finishGoogle(ret);
   const s = getSession();
   if (s) startApp(s); else showLogin();
 }

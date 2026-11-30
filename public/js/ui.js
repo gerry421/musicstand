@@ -160,3 +160,33 @@ export async function shareOrDownload(blob, filename) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+
+// ---------------- popover menu (used for the ⋯ buttons) ----------------
+let openPop = null;
+export function popMenu(anchor, items, title) {
+  closePop();
+  const p = el('div', { class: 'popover' });
+  if (title) p.append(el('div', { class: 'pop-title' }, title));
+  p.append(el('div', { class: 'menu' }, items.filter((x) => x !== undefined).map((it) => {
+    if (!it) return el('hr');
+    const b = el('button', { class: 'mitem' + (it.danger ? ' danger' : ''), type: 'button' }, it.icon ? icon(it.icon) : null, el('span', {}, it.label));
+    b.addEventListener('click', () => { closePop(); it.action(); });
+    return b;
+  })));
+  document.body.append(p);
+  const ar = anchor.getBoundingClientRect();
+  const pr = p.getBoundingClientRect();
+  p.style.top = Math.max(8, Math.min(window.innerHeight - pr.height - 8, ar.top + ar.height / 2 - pr.height / 2)) + 'px';
+  if (ar.left > window.innerWidth / 2) p.style.right = (window.innerWidth - ar.left + 8) + 'px';
+  else p.style.left = (ar.right + 8) + 'px';
+  const away = (e) => { if (!p.contains(e.target)) { e.stopPropagation(); closePop(); } };
+  setTimeout(() => document.addEventListener('pointerdown', away, true), 0);
+  openPop = { p, away };
+}
+export function closePop() {
+  if (!openPop) return;
+  openPop.p.remove();
+  document.removeEventListener('pointerdown', openPop.away, true);
+  openPop = null;
+}
+

@@ -1,15 +1,56 @@
-// Library: the list of pieces. Actions sit in the left rail; each row has a big
-// "⋯" button at the right edge.
+// Library: folders of music, plus concert programs. Actions sit in the left rail;
+// every row has a big "⋯" button at the right edge.
 import * as store from './store.js';
 import { el, icon, railBtn, fmtDate } from './ui.js';
 
+const LS_VIEW = 'musicstand.libview';
+const LS_FOLDER = 'musicstand.folder';
+const LS_SORT = 'musicstand.sort';
+
+export function currentFolder() { return localStorage.getItem(LS_FOLDER) || null; }
+export function setCurrentFolder(id) { if (id) localStorage.setItem(LS_FOLDER, id); else localStorage.removeItem(LS_FOLDER); }
+export function setLibraryView(v) { localStorage.setItem(LS_VIEW, v); }
+
+// Path of folders from the top down to `id`.
+export function folderPath(folders, id) {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const out = [];
+  let cur = byId.get(id);
+  const seen = new Set();
+  while (cur && !seen.has(cur.id)) { seen.add(cur.id); out.unshift(cur); cur = byId.get(cur.parent); }
+  return out;
+}
+
+export function pageCountOf(prog, docsById) {
+  let n = 0;
+  for (const it of prog.items || []) {
+    const d = docsById.get(it.doc);
+    if (!d || d.deleted) continue;
+    const from = Math.max(0, it.from ?? 0), to = Math.min(d.pageCount - 1, it.to ?? d.pageCount - 1);
+    n += Math.max(0, to - from + 1);
+  }
+  return n;
+}
+
 export async function renderLibrary(root, h) {
-  // h: {title, onOpen, onImport, onScan, onRowMenu, onSettings, onSync, syncState, isLocal}
+  // h: {title, isLocal, syncState, onOpen, onImport, onScan, onRowMenu, onFolderMenu, onNewFolder,
+  //     onProgramOpen, onProgramMenu, onNewProgram, onSettings, onSync}
   const docs = (await store.getDocs()).filter((d) => !d.deleted);
+  const docsById = new Map(docs.map((d) => [d.id, d]));
+  const folders = (await store.getRecs('folders')).filter((f) => !f.deleted);
+  const folderIds = new Set(folders.map((f) => f.id));
+  const programs = (await store.getRecs('programs')).filter((p) => !p.deleted);
   const opened = {};
   for (const d of docs) opened[d.id] = (await store.kvGet('opened:' + d.id)) || d.updated || 0;
-  let sort = localStorage.getItem('musicstand.sort') || 'recent';
+  for (const p of programs) opened['p:' + p.id] = (await store.kvGet('opened:p:' + p.id)) || p.updated || 0;
+
+  let view = localStorage.getItem(LS_VIEW) === 'programs' ? 'programs' : 'music';
+  let folder = currentFolder();
+  if (folder && !folderIds.has(folder)) { folder = null; setCurrentFolder(null); }
+  let sort = localStorage.getItem(LS_SORT) || 'recent';
   let query = '';
+  // pieces whose folder no longer exists show at the top level
+  const parentOf = (d) => (d.folder && folderIds.has(d.folder) ? d.folder : null);
 
   const wrap = el('div', { class: 'library viewer' });
   const left = el('nav', { class: 'rail left' });
@@ -17,61 +58,167 @@ export async function renderLibrary(root, h) {
   wrap.append(left, main);
   root.replaceChildren(wrap);
 
-  const syncBtn = h.isLocal ? null : railBtn('sync', 'Sync', () => h.onSync(), { id: 'syncBtn' });
-  const search = el('input', { class: 'search field', type: 'search', placeholder: 'Search your music', 'aria-label': 'Search' });
+  const search = el('input', { class: 'search field', type: 'search', placeholder: 'Search', 'aria-label': 'Search' });
   search.addEventListener('input', () => { query = search.value.trim().toLowerCase(); draw(); });
+  const toggleSearch = () => {
+    search.classList.toggle('open');
+    if (search.classList.contains('open')) search.focus();
+    else { search.value = ''; query = ''; draw(); }
+  };
 
-  left.append(
-    railBtn('upload', 'Import', () => h.onImport(), { class: 'big' }),
-    railBtn('camera', 'Scan', () => h.onScan(), { class: 'big' }),
-    railBtn('search', 'Search', () => { search.classList.toggle('open'); if (search.classList.contains('open')) search.focus(); else { search.value = ''; query = ''; draw(); } }),
-    railBtn(sort === 'recent' ? 'sync' : 'text', sort === 'recent' ? 'Recent' : 'A–Z', (e, b) => {
-      sort = sort === 'recent' ? 'az' : 'recent';
-      localStorage.setItem('musicstand.sort', sort);
-      b.querySelector('.lbl').textContent = sort === 'recent' ? 'Recent' : 'A–Z';
-      draw();
-    }),
-    el('div', { class: 'spacer' }),
-    syncBtn,
-    railBtn('settings', 'Settings', () => h.onSettings()),
-  );
+  function rail() {
+    left.replaceChildren(
+      railBtn('library', 'Music', () => { view = 'music'; setLibraryView(view); rail(); draw(); }, { class: view === 'music' ? 'active' : '' }),
+      railBtn('listMusic', 'Programs', () => { view = 'programs'; setLibraryView(view); rail(); draw(); }, { class: view === 'programs' ? 'active' : '' }),
+      el('div', { class: 'rail-gap' }),
+      ...(view === 'music' ? [
+        folder ? railBtn('up', 'Up a folder', () => openFolder(folderPath(folders, folder).slice(-2, -1)[0]?.id || null)) : null,
+        railBtn('upload', 'Import', () => h.onImport(folder), { class: 'big' }),
+        railBtn('camera', 'Scan', () => h.onScan(folder), { class: 'big' }),
+        railBtn('folderPlus', 'New folder', () => h.onNewFolder(folder)),
+      ] : [
+        railBtn('plus', 'New program', () => h.onNewProgram(), { class: 'big' }),
+      ]),
+      railBtn('search', 'Search', toggleSearch),
+      view === 'music' ? railBtn(sort === 'recent' ? 'sync' : 'text', sort === 'recent' ? 'Recent' : 'A–Z', (e, b) => {
+        sort = sort === 'recent' ? 'az' : 'recent';
+        localStorage.setItem(LS_SORT, sort);
+        b.querySelector('.lbl').textContent = sort === 'recent' ? 'Recent' : 'A–Z';
+        draw();
+      }) : null,
+      el('div', { class: 'spacer' }),
+      h.isLocal ? null : railBtn('sync', 'Sync', () => h.onSync(), { id: 'syncBtn' }),
+      railBtn('settings', 'Settings', () => h.onSettings()),
+    );
+    setSyncState(h.syncState);
+  }
 
-  const head = el('header', { class: 'lib-head' }, el('h1', {}, h.title), search);
+  function openFolder(id) {
+    folder = id || null;
+    setCurrentFolder(folder);
+    if (search.classList.contains('open')) toggleSearch();
+    rail();
+    draw();
+    main.scrollTop = 0;
+  }
+
+  const head = el('header', { class: 'lib-head' });
   const list = el('div', { class: 'lib-list', role: 'list' });
   main.append(head, list);
 
   const thumbs = [];
-  async function draw() {
-    for (const u of thumbs.splice(0)) URL.revokeObjectURL(u);
-    let items = docs.filter((d) => !query || d.title.toLowerCase().includes(query));
-    items.sort(sort === 'az' ? (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }) : (a, b) => opened[b.id] - opened[a.id]);
-    list.replaceChildren();
-    if (!docs.length) {
-      list.append(el('div', { class: 'empty' },
-        el('h2', {}, 'No music yet'),
-        el('p', {}, 'Tap Import to add PDFs, photos, MusicXML or MIDI files, or tap Scan to photograph printed music.')));
+  function thumbImg(id) {
+    const img = el('img', { class: 'thumb', alt: '' });
+    store.getBlob(id + ':thumb').then((b) => { if (b) { const u = URL.createObjectURL(b); thumbs.push(u); img.src = u; } });
+    return img;
+  }
+
+  function pieceRow(d, showPath) {
+    const kind = d.kind === 'pdf' ? 'PDF' : d.srcType === 'midi' ? 'MIDI' : d.kind === 'score' ? 'MusicXML' : 'Images';
+    const notUp = !h.isLocal && (d.uploadedRev || 0) < (d.rev || 1);
+    const where = showPath && parentOf(d) ? '📁 ' + folderPath(folders, parentOf(d)).map((f) => f.name).join(' › ') + ' · ' : '';
+    const row = el('div', { class: 'lib-row', role: 'listitem' },
+      el('button', { class: 'lib-open', type: 'button', 'aria-label': 'Open ' + d.title },
+        thumbImg(d.id),
+        el('span', { class: 'lib-text' },
+          el('span', { class: 'lib-title' }, d.title),
+          el('span', { class: 'lib-sub' }, `${where}${d.pageCount} page${d.pageCount === 1 ? '' : 's'} · ${kind} · ${fmtDate(d.created)}`, notUp ? el('span', { class: 'pending' }, ' · not synced yet') : null))),
+      el('button', { class: 'lib-more', type: 'button', 'aria-label': 'Options for ' + d.title }, icon('more')));
+    row.querySelector('.lib-open').addEventListener('click', () => h.onOpen(d));
+    row.querySelector('.lib-more').addEventListener('click', (e) => h.onRowMenu(d, e.currentTarget));
+    return row;
+  }
+
+  function folderRow(f) {
+    const nPieces = docs.filter((d) => parentOf(d) === f.id).length;
+    const nFolders = folders.filter((x) => x.parent === f.id).length;
+    const bits = [];
+    if (nFolders) bits.push(`${nFolders} folder${nFolders === 1 ? '' : 's'}`);
+    bits.push(`${nPieces} piece${nPieces === 1 ? '' : 's'}`);
+    const row = el('div', { class: 'lib-row folder', role: 'listitem' },
+      el('button', { class: 'lib-open', type: 'button', 'aria-label': 'Open folder ' + f.name },
+        el('span', { class: 'thumb tile' }, icon('folder')),
+        el('span', { class: 'lib-text' }, el('span', { class: 'lib-title' }, f.name), el('span', { class: 'lib-sub' }, bits.join(' · ')))),
+      el('button', { class: 'lib-more', type: 'button', 'aria-label': 'Options for folder ' + f.name }, icon('more')));
+    row.querySelector('.lib-open').addEventListener('click', () => openFolder(f.id));
+    row.querySelector('.lib-more').addEventListener('click', (e) => h.onFolderMenu(f, e.currentTarget));
+    return row;
+  }
+
+  function programRow(p) {
+    const n = (p.items || []).length;
+    const pages = pageCountOf(p, docsById);
+    const row = el('div', { class: 'lib-row program', role: 'listitem' },
+      el('button', { class: 'lib-open', type: 'button', 'aria-label': 'Open program ' + p.name },
+        el('span', { class: 'thumb tile prog' }, icon('listMusic')),
+        el('span', { class: 'lib-text' }, el('span', { class: 'lib-title' }, p.name),
+          el('span', { class: 'lib-sub' }, `${n} item${n === 1 ? '' : 's'} · ${pages} page${pages === 1 ? '' : 's'}`))),
+      el('button', { class: 'lib-more', type: 'button', 'aria-label': 'Options for program ' + p.name }, icon('more')));
+    row.querySelector('.lib-open').addEventListener('click', () => h.onProgramOpen(p));
+    row.querySelector('.lib-more').addEventListener('click', (e) => h.onProgramMenu(p, e.currentTarget));
+    return row;
+  }
+
+  const byName = (a, b) => (a.name || a.title).localeCompare(b.name || b.title, undefined, { numeric: true });
+  const sorter = sort === 'az' ? byName : (a, b) => opened[b.id] - opened[a.id];
+
+  function drawHead() {
+    head.replaceChildren();
+    if (view === 'programs') {
+      head.append(el('h1', {}, 'Programs'), search);
       return;
     }
-    if (!items.length) { list.append(el('div', { class: 'empty' }, el('p', {}, 'Nothing matches that search.'))); return; }
-    for (const d of items) {
-      const img = el('img', { class: 'thumb', alt: '' });
-      store.getBlob(d.id + ':thumb').then((b) => { if (b) { const u = URL.createObjectURL(b); thumbs.push(u); img.src = u; } });
-      const kind = d.kind === 'pdf' ? 'PDF' : d.srcType === 'midi' ? 'MIDI' : d.kind === 'score' ? 'MusicXML' : 'Images';
-      const notUp = !h.isLocal && (d.uploadedRev || 0) < (d.rev || 1);
-      const row = el('div', { class: 'lib-row', role: 'listitem' },
-        el('button', { class: 'lib-open', type: 'button', 'aria-label': 'Open ' + d.title },
-          img,
-          el('span', { class: 'lib-text' },
-            el('span', { class: 'lib-title' }, d.title),
-            el('span', { class: 'lib-sub' }, `${d.pageCount} page${d.pageCount === 1 ? '' : 's'} · ${kind} · ${fmtDate(d.created)}`, notUp ? el('span', { class: 'pending' }, ' · not synced yet') : null))),
-        el('button', { class: 'lib-more', type: 'button', 'aria-label': 'Options for ' + d.title }, icon('more')));
-      row.querySelector('.lib-open').addEventListener('click', () => h.onOpen(d));
-      row.querySelector('.lib-more').addEventListener('click', (e) => h.onRowMenu(d, e.currentTarget));
-      list.append(row);
+    const crumbs = el('nav', { class: 'crumbs', 'aria-label': 'Folder path' });
+    const top = el('button', { class: 'crumb' + (folder ? '' : ' here'), type: 'button' }, h.title);
+    top.addEventListener('click', () => openFolder(null));
+    crumbs.append(top);
+    for (const f of folderPath(folders, folder)) {
+      crumbs.append(el('span', { class: 'sep' }, '›'));
+      const b = el('button', { class: 'crumb' + (f.id === folder ? ' here' : ''), type: 'button' }, f.name);
+      b.addEventListener('click', () => openFolder(f.id));
+      crumbs.append(b);
+    }
+    head.append(crumbs, search);
+  }
+
+  async function draw() {
+    for (const u of thumbs.splice(0)) URL.revokeObjectURL(u);
+    drawHead();
+    list.replaceChildren();
+    if (view === 'programs') {
+      const items = programs.filter((p) => !query || p.name.toLowerCase().includes(query))
+        .sort((a, b) => opened['p:' + b.id] - opened['p:' + a.id]);
+      if (!programs.length) {
+        list.append(el('div', { class: 'empty' }, el('h2', {}, 'No programs yet'),
+          el('p', {}, 'A program is a running order for a concert or lesson: pages from different pieces, shown one after another. Tap New program to make one.')));
+      } else if (!items.length) list.append(el('div', { class: 'empty' }, el('p', {}, 'Nothing matches that search.')));
+      for (const p of items) list.append(programRow(p));
+      return;
+    }
+    if (query) {
+      const fs = folders.filter((f) => f.name.toLowerCase().includes(query)).sort(byName);
+      const ds = docs.filter((d) => d.title.toLowerCase().includes(query)).sort(sorter);
+      for (const f of fs) list.append(folderRow(f));
+      for (const d of ds) list.append(pieceRow(d, true));
+      if (!fs.length && !ds.length) list.append(el('div', { class: 'empty' }, el('p', {}, 'Nothing matches that search.')));
+      return;
+    }
+    const fs = folders.filter((f) => (f.parent || null) === folder && (!f.parent || folderIds.has(f.parent))).sort(byName);
+    // folders whose parent vanished are shown at the top level
+    if (!folder) for (const f of folders) if (f.parent && !folderIds.has(f.parent)) fs.push(f);
+    const ds = docs.filter((d) => parentOf(d) === folder).sort(sorter);
+    for (const f of fs) list.append(folderRow(f));
+    for (const d of ds) list.append(pieceRow(d, false));
+    if (!docs.length && !folders.length) {
+      list.append(el('div', { class: 'empty' }, el('h2', {}, 'No music yet'),
+        el('p', {}, 'Tap Import to add PDFs, photos, MusicXML or MIDI files, or Scan to photograph printed music. Use New folder to organise it.')));
+    } else if (!fs.length && !ds.length) {
+      list.append(el('div', { class: 'empty' }, el('p', {}, 'This folder is empty. Import or scan music while you’re here and it will be saved in this folder, or use “Move to folder” on any piece.')));
     }
   }
+
+  rail();
   await draw();
-  setSyncState(h.syncState);
 }
 
 export function setSyncState(st) {
@@ -80,6 +227,6 @@ export function setSyncState(st) {
   const lbl = b.querySelector('.lbl');
   b.classList.toggle('spinning', st.state === 'syncing');
   b.classList.toggle('warn', st.state === 'offline' || st.state === 'error' || st.state === 'signedout');
-  lbl.textContent = { syncing: 'Syncing', ok: 'Synced', offline: 'Offline', error: 'Sync error', signedout: 'Sign in', idle: 'Sync' }[st.state] || 'Sync';
+  lbl.textContent = { syncing: 'Syncing', ok: 'Synced', offline: 'Offline', error: 'Sync error', signedout: 'Reconnect', idle: 'Sync' }[st.state] || 'Sync';
   b.title = st.msg || lbl.textContent;
 }

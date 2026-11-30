@@ -10,11 +10,16 @@ import { el, icon, railBtn, toast, ask, uid } from './ui.js';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const r4 = (v) => Math.round(v * 10000) / 10000;
 
+// A Viewer shows a sequence of pages. For a single piece that's simply its pages;
+// for a program it's page ranges from several pieces, played in order. Markings
+// always belong to the underlying piece, so they show up wherever that page is used.
 export class Viewer {
-  constructor(root, doc, hooks) {
+  // source: {doc} for one piece, or {program, docs: Map(id→doc)} for a program
+  constructor(root, source, hooks) {
     this.root = root;
-    this.doc = doc;
-    this.hooks = hooks; // {onClose, onAnnChange, onDocChange, pageMenu}
+    this.source = source;
+    this.program = source.program || null;
+    this.hooks = hooks; // {onClose, onAnnChange, pageMenu, programMenu}
     this.page = 0;
     this.zoom = 1;
     this.tool = 'none';
@@ -25,24 +30,64 @@ export class Viewer {
       text: { c: COLORS[2].c, size: 1 },
       eraser: { size: 1 },
     };
-    this.views = new Map(); // page index -> {el, inner, ink, content, key}
-    this.cache = new Map(); // `${i}@${w}` -> canvas/img
+    this.views = new Map(); // seq index -> {el, inner, ink, content, key}
+    this.cache = new Map(); // `${docId}:${pg}@${w}` -> canvas/img
     this.undoStack = [];
     this.redoStack = [];
-    this.crops = [];
+    this.anns = new Map();  // docId -> annotations
+    this.crops = new Map(); // docId -> [crop per page]
+    this.byPage = null;
+    this.seq = [];
+  }
+
+  get lastKey() { return this.program ? 'last:prog:' + this.program.id : 'last:' + this.source.doc.id; }
+  // the piece and page currently showing (first page of the view)
+  curDoc() { return this.seq[this.page]?.doc; }
+  curPg() { return this.seq[this.page]?.pg ?? 0; }
+  get doc() { return this.curDoc(); }
+  docsInUse() { const m = new Map(); for (const e of this.seq) m.set(e.doc.id, e.doc); return [...m.values()]; }
+
+  buildSeq() {
+    const seq = [];
+    if (!this.program) {
+      const d = this.source.doc;
+      for (let p = 0; p < d.pageCount; p++) seq.push({ doc: d, pg: p, item: 0 });
+    } else {
+      this.program.items.forEach((it, k) => {
+        const d = this.source.docs.get(it.doc);
+        if (!d || d.deleted) return;
+        const from = clamp(it.from ?? 0, 0, d.pageCount - 1);
+        const to = clamp(it.to ?? d.pageCount - 1, from, d.pageCount - 1);
+        for (let p = from; p <= to; p++) seq.push({ doc: d, pg: p, item: k });
+      });
+    }
+    this.seq = seq;
+  }
+
+  async loadDocState() {
+    for (const d of this.docsInUse()) {
+      if (!this.anns.has(d.id)) this.anns.set(d.id, await store.getAnn(d.id));
+      if (!this.crops.has(d.id)) this.crops.set(d.id, (await store.kvGet('crop:' + d.id)) || []);
+    }
     this.byPage = null;
   }
 
   async init() {
-    const s = settings();
     try { const saved = JSON.parse(localStorage.getItem('musicstand.inkstyle')); if (saved) Object.assign(this.style, saved); } catch {}
-    this.ann = await store.getAnn(this.doc.id);
-    this.page = clamp((await store.kvGet('last:' + this.doc.id)) || 0, 0, this.doc.pageCount - 1);
-    this.crops = (await store.kvGet('crop:' + this.doc.id)) || [];
+    this.buildSeq();
+    if (!this.seq.length) throw new Error(this.program ? 'This program has no pages yet' : 'This piece has no pages');
+    await this.loadDocState();
+    this.page = clamp((await store.kvGet(this.lastKey)) || 0, 0, this.seq.length - 1);
     this.build();
     this.bind();
     this.layout();
-    if (s.trim && this.doc.kind === 'pdf' && !this.crops.length) this.computeCrops();
+    this.cropsNeeded();
+  }
+
+  cropsNeeded() {
+    if (!settings().trim) return;
+    const need = this.docsInUse().filter((d) => d.kind === 'pdf' && !(this.crops.get(d.id) || []).length);
+    if (need.length) this.computeCrops(need);
   }
 
   // ---------------- DOM ----------------
@@ -73,7 +118,7 @@ export class Viewer {
         railBtn('pen', 'Mark up', () => this.setTool(this.lastTool || 'pen')),
         railBtn('grid', 'Go to page', (e, b) => this.pagePicker(b)),
         railBtn('sliders', 'View', (e, b) => this.viewMenu(b)),
-        railBtn('more', 'More', (e, b) => this.hooks.pageMenu(this, b)),
+        railBtn('more', 'More', (e, b) => (this.program ? this.hooks.programMenu(this, b) : this.hooks.pageMenu(this, b))),
         el('div', { class: 'spacer' }),
         railBtn('left', 'Back', () => this.turn(-1), { class: 'turn' }),
         railBtn('right', 'Next', () => this.turn(1), { class: 'turn' }),
@@ -167,14 +212,20 @@ export class Viewer {
   }
 
   pagePicker(anchor) {
-    const n = this.doc.pageCount;
-    const grid = el('div', { class: 'page-grid' });
-    for (let i = 0; i < n; i++) {
-      const b = el('button', { class: 'pg-num' + (i === this.page ? ' on' : ''), type: 'button' }, String(i + 1));
+    const wrap = el('div', {});
+    let grid = null, lastItem = -1;
+    this.seq.forEach((e, i) => {
+      if (this.program && e.item !== lastItem) {
+        lastItem = e.item;
+        wrap.append(el('div', { class: 'pop-title' }, `${e.item + 1}. ${e.doc.title}`));
+        grid = null;
+      }
+      if (!grid) { grid = el('div', { class: 'page-grid' }); wrap.append(grid); }
+      const b = el('button', { class: 'pg-num' + (i === this.page ? ' on' : ''), type: 'button' }, String(e.pg + 1));
       b.addEventListener('click', () => { this.closePopover(); this.goTo(i); });
       grid.append(b);
-    }
-    this.popover(anchor, el('div', {}, el('div', { class: 'pop-title' }, 'Go to page'), grid), 'wide');
+    });
+    this.popover(anchor, el('div', {}, this.program ? null : el('div', { class: 'pop-title' }, 'Go to page'), wrap), 'wide');
   }
 
   styleMenu(anchor) {
@@ -236,15 +287,17 @@ export class Viewer {
   visible() {
     const n = settings().perView === 2 ? 2 : 1;
     const out = [];
-    for (let i = this.page; i < Math.min(this.doc.pageCount, this.page + n); i++) out.push(i);
+    for (let i = this.page; i < Math.min(this.seq.length, this.page + n); i++) out.push(i);
     return out;
   }
   crop(i) {
     if (!settings().trim) return { l: 0, t: 0, r: 1, b: 1 };
-    return this.crops[i] || { l: 0, t: 0, r: 1, b: 1 };
+    const e = this.seq[i];
+    return (this.crops.get(e.doc.id) || [])[e.pg] || { l: 0, t: 0, r: 1, b: 1 };
   }
   aspect(i) {
-    const p = this.doc.pages[i] || { w: 612, h: 792 };
+    const e = this.seq[i];
+    const p = (e && e.doc.pages[e.pg]) || { w: 612, h: 792 };
     return p.h / p.w;
   }
   visAspect(i) {
@@ -313,7 +366,7 @@ export class Viewer {
     this.prefetchT = setTimeout(() => this.prefetch(), 250);
   }
 
-  cacheKey(i, w) { return `${i}@${Math.round(w)}`; }
+  cacheKey(i, w) { const e = this.seq[i]; return `${e.doc.id}:${e.pg}@${Math.round(w)}`; }
 
   showContent(i, v) {
     const key = this.cacheKey(i, v.innerW);
@@ -321,15 +374,16 @@ export class Viewer {
     const cached = this.cache.get(key);
     if (cached) { this.setContent(v, cached, key); return; }
     // show any lower/higher-res version of this page while the sharp one renders
-    for (const [k, c] of this.cache) if (k.startsWith(i + '@')) { this.setContent(v, c, null); break; }
+    const pre = key.slice(0, key.lastIndexOf('@') + 1);
+    for (const [k, c] of this.cache) if (k.startsWith(pre)) { this.setContent(v, c, null); break; }
     if (!v.content) v.inner.classList.add('loading');
     if (v.task) v.task.cancel();
-    const task = renderPage(this.doc, i, v.innerW, v.innerH);
+    const task = renderPage(this.seq[i].doc, this.seq[i].pg, v.innerW, v.innerH);
     v.task = task;
     task.promise.then((node) => {
       if (!node || v.task !== task) return;
       this.cachePut(key, node);
-      if (this.views.get(i) === v && this.cacheKey(i, v.innerW) === key) this.setContent(v, node, key);
+      if (this.views.get(i) === v && this.seq[i] && this.cacheKey(i, v.innerW) === key) this.setContent(v, node, key);
     }).catch((e) => {
       if (e && e.name === 'RenderingCancelledException') return;
       console.error(e);
@@ -366,9 +420,9 @@ export class Viewer {
     for (let k = 1; k <= 2; k++) groups.push(this.page + n * k);
     groups.push(this.page - this.step());
     for (const start of groups) {
-      if (start < 0 || start >= this.doc.pageCount) continue;
+      if (start < 0 || start >= this.seq.length) continue;
       const idx = [];
-      for (let i = start; i < Math.min(this.doc.pageCount, start + n); i++) idx.push(i);
+      for (let i = start; i < Math.min(this.seq.length, start + n); i++) idx.push(i);
       const sizes = this.sizesFor(idx);
       for (let k = 0; k < idx.length; k++) {
         const i = idx[k];
@@ -377,7 +431,7 @@ export class Viewer {
         const key = this.cacheKey(i, w);
         if (this.cache.has(key)) continue;
         try {
-          const node = await renderPage(this.doc, i, w, w * this.aspect(i)).promise;
+          const node = await renderPage(this.seq[i].doc, this.seq[i].pg, w, w * this.aspect(i)).promise;
           if (node) this.cachePut(key, node);
         } catch {}
         if (this.closed) return;
@@ -389,17 +443,35 @@ export class Viewer {
     if (!this.label) return;
     const idx = this.visible();
     const a = idx[0] + 1, b = idx[idx.length - 1] + 1;
-    this.label.textContent = (a === b ? a : `${a}–${b}`) + ' / ' + this.doc.pageCount;
+    const nums = (a === b ? a : `${a}–${b}`) + ' / ' + this.seq.length;
+    if (!this.program) { this.label.textContent = nums; return; }
+    const e = this.seq[this.page];
+    this.label.replaceChildren(
+      el('span', { class: 'prog-item' }, `${e.item + 1}. ${e.doc.title}`),
+      el('span', { class: 'prog-pg' }, `p. ${e.pg + 1}`),
+      el('span', {}, nums));
   }
 
-  async computeCrops() {
+  async computeCrops(docs) {
+    for (const d of docs) {
+      if (this.closed) return;
+      const crops = await this.cropsFor(d);
+      if (!crops) return;
+      this.crops.set(d.id, crops);
+      await store.kvSet('crop:' + d.id, crops);
+      if (settings().trim) this.layout();
+    }
+  }
+
+  async cropsFor(doc) {
     // find each page's printed area by rendering a small copy and scanning for ink
     const crops = [];
-    for (let i = 0; i < this.doc.pageCount; i++) {
-      if (this.closed) return;
+    for (let i = 0; i < doc.pageCount; i++) {
+      if (this.closed) return null;
       try {
-        const W = 300, H = Math.round(W * this.aspect(i));
-        const c = await renderPage(this.doc, i, W, H, { dpr: 1 }).promise;
+        const p = doc.pages[i] || { w: 612, h: 792 };
+        const W = 300, H = Math.round((W * p.h) / p.w);
+        const c = await renderPage(doc, i, W, H, { dpr: 1 }).promise;
         const g = c.getContext('2d');
         const d = g.getImageData(0, 0, c.width, c.height).data;
         const cw = c.width, ch = c.height;
@@ -416,27 +488,28 @@ export class Viewer {
         crops.push({ l: clamp((l - px) / cw, 0, 1), t: clamp((t - px) / ch, 0, 1), r: clamp((r + px) / cw, 0, 1), b: clamp((b + px) / ch, 0, 1) });
       } catch { crops.push({ l: 0, t: 0, r: 1, b: 1 }); }
     }
-    this.crops = crops;
-    await store.kvSet('crop:' + this.doc.id, crops);
-    if (settings().trim) this.layout();
+    return crops;
   }
 
   toggleTrim() {
     setSetting('trim', !settings().trim);
-    if (settings().trim && !this.crops.length && this.doc.kind === 'pdf') { toast('Finding the printed area of each page…'); this.computeCrops(); }
+    if (settings().trim) this.cropsNeeded();
     this.layout();
   }
 
   // ---------------- navigation ----------------
   step() { return settings().turnStep === 'one' ? 1 : this.visible().length || 1; }
   turn(dir) {
-    const target = clamp(this.page + dir * this.step(), 0, this.doc.pageCount - 1);
-    if (target === this.page) { toast(dir > 0 ? 'Last page' : 'First page', 900); return; }
+    const target = clamp(this.page + dir * this.step(), 0, this.seq.length - 1);
+    if (target === this.page) { toast(dir > 0 ? (this.program ? 'End of the program' : 'Last page') : (this.program ? 'Start of the program' : 'First page'), 900); return; }
+    const before = this.seq[this.page]?.item;
     this.goTo(target);
+    const e = this.seq[this.page];
+    if (this.program && e.item !== before) toast(`${e.item + 1}. ${e.doc.title}`, 1600);
   }
   goTo(i) {
-    this.page = clamp(i, 0, this.doc.pageCount - 1);
-    store.kvSet('last:' + this.doc.id, this.page);
+    this.page = clamp(i, 0, this.seq.length - 1);
+    store.kvSet(this.lastKey, this.page);
     this.layout();
     this.stage.scrollTop = 0;
     this.stage.scrollLeft = 0;
@@ -596,13 +669,14 @@ export class Viewer {
     if (this.active) return; // one stroke at a time (palm rejection)
     const pel = e.target.closest('.page');
     if (!pel) return;
-    const pg = +pel.dataset.page;
-    const v = this.views.get(pg);
-    if (!v) return;
+    const si = +pel.dataset.page;
+    const v = this.views.get(si);
+    if (!v || !this.seq[si]) return;
     e.preventDefault();
     try { this.stage.setPointerCapture(e.pointerId); } catch {}
     const [x, y] = this.pointToPage(v, e);
-    this.active = { id: e.pointerId, tool, pg, v, removed: [], down: [x, y], downT: performance.now() };
+    const { doc, pg } = this.seq[si];
+    this.active = { id: e.pointerId, tool, si, d: doc.id, pg, v, removed: [], down: [x, y], downT: performance.now() };
     if (tool === 'pen' || tool === 'hl') {
       const st = this.style[tool];
       const item = { id: uid(), pg, t: tool, c: st.c, w: (tool === 'hl' ? HL_SIZES : PEN_SIZES)[st.size], pts: [] };
@@ -651,8 +725,8 @@ export class Viewer {
     this.active = null;
     if (a.item) {
       if (!a.item.pts.length) return;
-      this.commit({ add: [a.item] });
-      a.v.ink.redraw(this.itemsOn(a.pg));
+      this.commit({ add: [{ d: a.d, it: a.item }] });
+      a.v.ink.redraw(this.itemsOn(a.si));
     } else if (a.tool === 'eraser') {
       if (a.removed.length) this.pushOp({ remove: a.removed });
     } else if (a.tool === 'stamp' || a.tool === 'text') {
@@ -665,54 +739,58 @@ export class Viewer {
         g = g.trim().slice(0, 200);
       }
       const item = { id: uid(), pg: a.pg, t: a.tool, g, c: st.c, s: STAMP_SIZES[st.size], x: r4(x), y: r4(y) };
-      this.commit({ add: [item] });
-      a.v.ink.redraw(this.itemsOn(a.pg));
+      this.commit({ add: [{ d: a.d, it: item }] });
+      a.v.ink.redraw(this.itemsOn(a.si));
     }
   }
 
   cancelStroke() {
     const a = this.active;
     this.active = null;
-    if (a && a.v) a.v.ink.redraw(this.itemsOn(a.pg));
+    if (a && a.v) a.v.ink.redraw(this.itemsOn(a.si));
   }
 
   eraseAt(x, y) {
     const a = this.active;
     const r = [0.006, 0.012, 0.022][this.style.eraser.size ?? 1];
-    const hits = this.itemsOn(a.pg).filter((it) => hitTest(it, x, y, r));
+    const hits = this.itemsOn(a.si).filter((it) => hitTest(it, x, y, r)).map((it) => ({ d: a.d, it }));
     if (!hits.length) return;
     this.removeItems(hits);
     a.removed.push(...hits);
-    a.v.ink.redraw(this.itemsOn(a.pg));
-    this.changed();
+    a.v.ink.redraw(this.itemsOn(a.si));
   }
 
   // ---------------- annotation model ----------------
-  itemsOn(pg) {
+  // Undo entries hold {d: docId, it: item} pairs, since a program spans pieces.
+  itemsOn(si) {
     if (!this.byPage) {
       this.byPage = new Map();
-      for (const it of Object.values(this.ann.items)) {
-        if (!this.byPage.has(it.pg)) this.byPage.set(it.pg, []);
-        this.byPage.get(it.pg).push(it);
+      for (const [d, ann] of this.anns) for (const it of Object.values(ann.items)) {
+        const k = d + ':' + it.pg;
+        if (!this.byPage.has(k)) this.byPage.set(k, []);
+        this.byPage.get(k).push(it);
       }
     }
-    return this.byPage.get(pg) || [];
+    const e = this.seq[si];
+    return e ? this.byPage.get(e.doc.id + ':' + e.pg) || [] : [];
   }
-  addItems(items) { for (const it of items) this.ann.items[it.id] = it; this.byPage = null; }
-  removeItems(items) {
-    const now = Date.now();
-    for (const it of items) { delete this.ann.items[it.id]; this.ann.tomb[it.id] = now; }
+  addItems(list) {
+    for (const { d, it } of list) { this.anns.get(d).items[it.id] = it; this.touch(d); }
     this.byPage = null;
   }
-  revive(items) {
-    const out = items.map((it) => ({ ...it, id: uid() }));
+  removeItems(list) {
+    const now = Date.now();
+    for (const { d, it } of list) { const a = this.anns.get(d); delete a.items[it.id]; a.tomb[it.id] = now; this.touch(d); }
+    this.byPage = null;
+  }
+  revive(list) {
+    const out = list.map(({ d, it }) => ({ d, it: { ...it, id: uid() } }));
     this.addItems(out);
     return out;
   }
   commit(op) {
     if (op.add) this.addItems(op.add);
     this.pushOp(op);
-    this.changed();
   }
   pushOp(op) {
     this.undoStack.push(op);
@@ -737,10 +815,17 @@ export class Viewer {
     this.afterOp(op);
   }
   afterOp(op) {
-    const pages = new Set([...(op.add || []), ...(op.remove || [])].map((i) => i.pg));
-    for (const pg of pages) { const v = this.views.get(pg); if (v) v.ink.redraw(this.itemsOn(pg)); else if (!this.visible().includes(pg)) this.goTo(pg); }
+    const touched = [...(op.add || []), ...(op.remove || [])].map(({ d, it }) => d + ':' + it.pg);
+    let shown = false;
+    for (const [si, v] of this.views) {
+      const e = this.seq[si];
+      if (touched.includes(e.doc.id + ':' + e.pg)) { v.ink.redraw(this.itemsOn(si)); shown = true; }
+    }
+    if (!shown && touched.length) {
+      const at = this.seq.findIndex((e) => e.doc.id + ':' + e.pg === touched[0]);
+      if (at >= 0) this.goTo(at);
+    }
     this.updateUndo();
-    this.changed();
   }
   updateUndo() {
     const u = this.left.querySelector('#undoBtn'), r = this.left.querySelector('#redoBtn');
@@ -748,68 +833,82 @@ export class Viewer {
     if (r) r.disabled = !this.redoStack.length;
   }
   clearPage() {
-    const pg = this.page;
-    const items = this.visible().flatMap((p) => this.itemsOn(p));
-    if (!items.length) { toast('No markings on this page'); return; }
-    this.removeItems(items);
-    this.pushOp({ remove: items });
-    for (const p of this.visible()) this.views.get(p)?.ink.redraw(this.itemsOn(p));
-    this.changed();
+    const list = this.visible().flatMap((si) => this.itemsOn(si).map((it) => ({ d: this.seq[si].doc.id, it })));
+    if (!list.length) { toast('No markings on this page'); return; }
+    this.removeItems(list);
+    this.pushOp({ remove: list });
+    for (const si of this.visible()) this.views.get(si)?.ink.redraw(this.itemsOn(si));
     toast('Cleared. Tap Undo to bring them back.');
-    return pg;
   }
-  changed() {
-    this.ann.updated = Date.now();
-    this.ann.dirty = true;
+  // mark a piece's markings as changed and schedule a save
+  touch(d) {
+    const a = this.anns.get(d);
+    a.updated = Date.now();
+    a.dirty = true;
+    a._unsaved = true;
     clearTimeout(this.saveT);
     this.saveT = setTimeout(() => this.save(), 400);
   }
   async save() {
     clearTimeout(this.saveT);
-    await store.putAnn(this.ann);
-    this.hooks.onAnnChange && this.hooks.onAnnChange(this.doc.id);
+    for (const [d, a] of this.anns) {
+      if (!a._unsaved) continue;
+      a._unsaved = false;
+      const { _unsaved, ...rec } = a;
+      await store.putAnn(rec);
+      this.hooks.onAnnChange && this.hooks.onAnnChange(d);
+    }
   }
 
-  // Called after the piece itself changed (pages added/rotated/deleted, or a sync).
-  async reload(doc) {
-    this.doc = doc || (await store.getDoc(this.doc.id));
-    releasePdf(this.doc.id);
+  // Called after a piece changed (pages added/rotated/deleted, or a sync), or a
+  // program was edited. Pass the fresh doc and/or program.
+  async reload({ doc, program, docs } = {}) {
+    await this.save();
+    if (doc && !this.program) this.source.doc = doc;
+    if (program) this.program = this.source.program = program;
+    if (docs) this.source.docs = docs;
+    if (this.program && !docs) {
+      for (const id of new Set(this.program.items.map((i) => i.doc))) { const d = await store.getDoc(id); if (d) this.source.docs.set(id, d); }
+    }
+    if (!this.program && !doc) this.source.doc = (await store.getDoc(this.source.doc.id)) || this.source.doc;
+    for (const d of this.docsInUse()) releasePdf(d.id);
     for (const n of this.cache.values()) { if (n._url) URL.revokeObjectURL(n._url); }
     this.cache.clear();
     for (const v of this.views.values()) v.el.remove();
     this.views.clear();
-    this.ann = await store.getAnn(this.doc.id);
-    this.byPage = null;
+    this.buildSeq();
+    this.anns.clear(); this.crops.clear();
+    await this.loadDocState();
     this.undoStack = []; this.redoStack = [];
-    this.crops = (await store.kvGet('crop:' + this.doc.id)) || [];
-    this.page = clamp(this.page, 0, this.doc.pageCount - 1);
+    this.page = clamp(this.page, 0, Math.max(0, this.seq.length - 1));
     this.renderRails();
-    this.layout();
-    if (settings().trim && !this.crops.length && this.doc.kind === 'pdf') this.computeCrops();
+    if (this.seq.length) this.layout();
+    this.cropsNeeded();
   }
 
-  // annotations changed on another device: merge in without losing local undo
-  async refreshAnn() {
-    if (this.active) return;
-    const fresh = await store.getAnn(this.doc.id);
-    const m = store.mergeAnn(this.ann, fresh);
-    this.ann.items = m.items; this.ann.tomb = m.tomb; this.ann.serverUpdated = fresh.serverUpdated;
-    if (!this.ann.dirty) this.ann.dirty = fresh.dirty;
+  // markings changed on another device: merge them in without losing local undo
+  async refreshAnn(docId) {
+    if (this.active || !this.anns.has(docId)) return;
+    const mine = this.anns.get(docId);
+    const fresh = await store.getAnn(docId);
+    const m = store.mergeAnn(mine, fresh);
+    mine.items = m.items; mine.tomb = m.tomb; mine.serverUpdated = fresh.serverUpdated;
+    if (!mine.dirty) mine.dirty = fresh.dirty;
     this.byPage = null;
-    for (const [pg, v] of this.views) v.ink.redraw(this.itemsOn(pg));
+    for (const [si, v] of this.views) v.ink.redraw(this.itemsOn(si));
   }
 
   async close() {
     this.closed = true;
     this.closePopover();
-    if (this.ann.dirty) await this.save();
+    await this.save();
     window.removeEventListener('resize', this.onResize);
     this.ro && this.ro.disconnect();
     document.removeEventListener('keydown', this.onKey);
     for (const v of this.views.values()) v.task && v.task.cancel();
     for (const n of this.cache.values()) { if (n._url) URL.revokeObjectURL(n._url); if (n.width) { n.width = 0; n.height = 0; } }
     this.cache.clear();
-    releasePdf(this.doc.id);
+    for (const d of this.docsInUse()) releasePdf(d.id);
     this.hooks.onClose && this.hooks.onClose();
   }
 }

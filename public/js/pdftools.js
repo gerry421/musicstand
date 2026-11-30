@@ -269,3 +269,52 @@ export async function exportPdf(doc, ann, { withAnnotations = true } = {}) {
   }
   return new Blob([await pdf.save()], { type: 'application/pdf' });
 }
+
+// One PDF with every page of a program in order, markings included — a concert binder.
+export async function exportProgram(prog, docsById) {
+  const lib = await PDFLib();
+  const { PDFDocument } = lib;
+  const out = await PDFDocument.create();
+  out.setTitle(prog.name);
+  out.setCreator('MusicStand');
+  const loaded = new Map();
+  for (const it of prog.items) {
+    const doc = docsById.get(it.doc);
+    if (!doc || doc.deleted) continue;
+    const from = Math.max(0, it.from ?? 0), to = Math.min(doc.pageCount - 1, it.to ?? doc.pageCount - 1);
+    const ann = await store.getAnn(doc.id);
+    const items = Object.values(ann.items || {});
+    let pages;
+    if (doc.kind === 'pdf') {
+      if (!loaded.has(doc.id)) loaded.set(doc.id, await loadSrc(doc));
+      const src = loaded.get(doc.id);
+      const idx = [];
+      for (let i = from; i <= to; i++) idx.push(i);
+      pages = await out.copyPages(src, idx);
+      pages.forEach((p) => out.addPage(p));
+    } else {
+      pages = [];
+      for (let i = from; i <= to; i++) {
+        const blob = await store.getBlob(`${doc.id}:p${i}`);
+        let pageBlob = blob;
+        if (doc.kind === 'score') {
+          const c = await svgToCanvas(await blob.text(), 2550);
+          pageBlob = await new Promise((r) => c.toBlob(r, 'image/png'));
+        }
+        await addImagePages(out, [{ blob: pageBlob }]);
+        pages.push(out.getPage(out.getPageCount() - 1));
+      }
+    }
+    for (let k = 0; k < pages.length; k++) {
+      const its = items.filter((x) => x.pg === from + k);
+      if (!its.length) continue;
+      const page = pages[k];
+      const { width, height } = page.getSize();
+      const rot = ((page.getRotation().angle % 360) + 360) % 360;
+      const [vw, vh] = rot === 90 || rot === 270 ? [height, width] : [width, height];
+      await drawAnnotations(lib, out, page, its, vw, vh);
+    }
+  }
+  if (!out.getPageCount()) throw new Error('This program has no pages yet');
+  return new Blob([await out.save()], { type: 'application/pdf' });
+}

@@ -50,9 +50,10 @@ function learnKey(prompt) {
   });
 }
 
-export async function openSettings({ session, version, onSignOut, onSwitch, refresh }) {
+export async function openSettings({ session, version, onSignOut, onSwitch, onReconnect, refresh }) {
   const s = settings();
   const body = el('div', { class: 'settings' });
+  let leaving = false; // set when an action takes us away (sign out, switch…)
 
   // ---- page turning ----
   const keysLine = el('div', { class: 'keys' });
@@ -98,35 +99,45 @@ export async function openSettings({ session, version, onSignOut, onSwitch, refr
 
   // ---- account ----
   if (session.local) {
-    const b = el('button', { class: 'mbtn', type: 'button' }, 'Sign in to an account');
-    b.addEventListener('click', () => { back()._close(); onSwitch(); });
-    body.append(section('Account', el('p', {}, 'You’re using MusicStand on this device only. Sign in to keep your music on the server and use it on other devices.'), b));
+    const b = el('button', { class: 'mbtn', type: 'button' }, icon('drive'), ' Connect an account');
+    b.addEventListener('click', () => { leaving = true; back()._close(); onSwitch(); });
+    body.append(section('Account', el('p', {}, 'You’re using MusicStand on this device only. Connect Google Drive (or a MusicStand server) to keep your music safe and use it on your other devices. You’ll be offered to bring this music along.'), b));
   } else {
     const st = el('div', { class: 'hint' }, `Sync: ${lastStatus.state}${lastStatus.msg ? ' — ' + lastStatus.msg : ''}`);
     const syncB = el('button', { class: 'mbtn', type: 'button' }, icon('sync'), ' Sync now');
     syncB.addEventListener('click', async () => { st.textContent = 'Syncing…'; await syncNow(); st.textContent = `Sync: ${lastStatus.state}${lastStatus.msg ? ' — ' + lastStatus.msg : ''}`; });
-    const pw = el('button', { class: 'mbtn', type: 'button' }, icon('key'), ' Change my password');
-    pw.addEventListener('click', async () => {
-      const oldp = await ask('Current password', '', { type: 'password' }); if (oldp == null) return;
-      const newp = await ask('New password (at least 6 characters)', '', { type: 'password' }); if (!newp) return;
-      try { await api('/api/me/password', { method: 'POST', body: { old: oldp, new: newp } }); toast('Password changed'); }
-      catch (e) { toast(e.message); }
-    });
     const sw = el('button', { class: 'mbtn', type: 'button' }, icon('users'), ' Switch person');
-    sw.addEventListener('click', () => { back()._close(); onSwitch(); });
+    sw.addEventListener('click', () => { leaving = true; back()._close(); onSwitch(); });
     const so = el('button', { class: 'mbtn danger', type: 'button' }, icon('logout'), ' Sign out');
     so.addEventListener('click', async () => {
-      const wipe = await confirmBox('Sign out', 'Also remove your downloaded music from this device? (It stays safe on the server.)', 'Remove from device', true);
-      if (wipe) await store.deleteStore(profileKey(session));
-      back()._close(); onSignOut();
+      const wipe = await confirmBox('Sign out', `Also remove your downloaded music from this device? (It stays safe in ${session.mode === 'drive' ? 'your Google Drive' : 'your account on the server'}.)`, 'Remove from device', true);
+      leaving = true; back()._close(); onSignOut(wipe);
     });
-    body.append(section('Account',
-      el('p', {}, `Signed in as `, el('b', {}, session.user.display || session.user.username), session.user.admin ? ' (administrator)' : '', ` on ${new URL(session.server || location.origin).host}`),
-      st,
-      el('div', { class: 'btn-row' }, syncB, pw),
-      el('div', { class: 'btn-row' }, sw, so)));
+    if (session.mode === 'drive') {
+      const rc = el('button', { class: 'mbtn', type: 'button' }, icon('drive'), ' Reconnect Google');
+      rc.addEventListener('click', () => { leaving = true; back()._close(); onReconnect(); });
+      body.append(section('Account',
+        el('p', {}, 'Your music is kept in ', el('b', {}, 'Google Drive'), ' (', session.user.username, '), in a folder called ', el('b', {}, 'MusicStand'), '. The pieces are ordinary PDFs in its “Music” folder, so you can open them anywhere.'),
+        el('p', { class: 'hint' }, 'Google asks you to reconnect about once an hour while syncing; the music on this device keeps working either way.'),
+        st,
+        el('div', { class: 'btn-row' }, syncB, rc),
+        el('div', { class: 'btn-row' }, sw, so)));
+    } else {
+      const pw = el('button', { class: 'mbtn', type: 'button' }, icon('key'), ' Change my password');
+      pw.addEventListener('click', async () => {
+        const oldp = await ask('Current password', '', { type: 'password' }); if (oldp == null) return;
+        const newp = await ask('New password (at least 6 characters)', '', { type: 'password' }); if (!newp) return;
+        try { await api('/api/me/password', { method: 'POST', body: { old: oldp, new: newp } }); toast('Password changed'); }
+        catch (e) { toast(e.message); }
+      });
+      body.append(section('Account',
+        el('p', {}, `Signed in as `, el('b', {}, session.user.display || session.user.username), session.user.admin ? ' (administrator)' : '', ` on ${new URL(session.server || location.origin).host}`),
+        st,
+        el('div', { class: 'btn-row' }, syncB, pw),
+        el('div', { class: 'btn-row' }, sw, so)));
+    }
 
-    if (session.user.admin) body.append(await peopleSection(session));
+    if (session.mode !== 'drive' && session.user.admin) body.append(await peopleSection(session));
   }
 
   // ---- storage ----
@@ -137,7 +148,7 @@ export async function openSettings({ session, version, onSignOut, onSwitch, refr
 
   const back = () => document.querySelector('.modal-back');
   await modal({ title: 'Settings', body, wide: true, buttons: [{ label: 'Done', class: 'primary' }] });
-  refresh && refresh();
+  if (!leaving && refresh) refresh();
 }
 
 async function peopleSection(session) {
