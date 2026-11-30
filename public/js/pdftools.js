@@ -1,7 +1,7 @@
 // PDF building and editing (pdf-lib): scans → PDF, add/rotate/delete pages,
 // and exporting a PDF with annotations burned in.
 import * as store from './store.js';
-import { stampCanvas } from './ink.js';
+import { stampCanvas, shapeCommands } from './ink.js';
 import { svgToCanvas } from './score.js';
 
 let libP = null;
@@ -215,6 +215,17 @@ async function drawAnnotations(lib, pdf, page, items, pageW, pageH) {
       const p = (it.pts[(k - 1) * 3 + 2] + it.pts[k * 3 + 2]) / 2;
       page.drawLine({ start: { x: x0, y: y0 }, end: { x: x1, y: y1 }, thickness: it.w * S * (0.45 + 0.9 * p), color, lineCap: LineCapStyle.Round });
     }
+  }
+  for (const it of items.filter((i) => i.t === 'shape')) {
+    let d = '';
+    const P = (x, y) => { const [px, py] = map(x, y); return `${px.toFixed(2)} ${(mh - py).toFixed(2)}`; };
+    for (const c of shapeCommands(it)) {
+      if (c[0] === 'M') d += `M${P(c[1], c[2])} `;
+      else if (c[0] === 'L') d += `L${P(c[1], c[2])} `;
+      else if (c[0] === 'C') d += `C${P(c[1], c[2])} ${P(c[3], c[4])} ${P(c[5], c[6])} `;
+      else d += 'Z ';
+    }
+    page.drawSvgPath(d, { x: 0, y: mh, borderColor: hexRgb(rgb, it.c), borderWidth: Math.max(0.5, it.w * S), borderLineCap: LineCapStyle.Round });
   }
   const stampCache = new Map();
   for (const it of items.filter((i) => i.t === 'stamp' || i.t === 'text')) {

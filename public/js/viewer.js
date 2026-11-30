@@ -3,11 +3,22 @@
 // the left and right edges so they can be reached with thumbs.
 import * as store from './store.js';
 import { renderPage, releasePdf } from './docs.js';
-import { PageInk, hitTest, COLORS, HL_COLORS, PEN_SIZES, HL_SIZES, STAMP_SIZES, STAMPS, drawStamp } from './ink.js';
+import { PageInk, hitTest, COLORS, HL_COLORS, PEN_SIZES, HL_SIZES, STAMP_SIZES, SHAPE_SIZES, SHAPES, SHAPE_BY_K, STAMPS, drawStamp, drawItem, bbox, transform, isLineShape } from './ink.js';
 import { settings, setSetting } from './settings.js';
 import { el, icon, railBtn, toast, ask, uid } from './ui.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// A shape drawn in a unit square, for menu buttons.
+function shapePreview(k, c) {
+  const sh = SHAPE_BY_K[k];
+  const it = { t: 'shape', k, c, w: 0.05 };
+  if (k === 'bracket') Object.assign(it, { x1: 0.38, y1: 0.18, x2: 0.62, y2: 0.82 });
+  else if (!sh.box) Object.assign(it, { x1: 0.16, y1: 0.68, x2: 0.84, y2: 0.32 });
+  else if (sh.even) Object.assign(it, { x1: 0.24, y1: 0.24, x2: 0.76, y2: 0.76 });
+  else Object.assign(it, { x1: 0.12, y1: 0.3, x2: 0.88, y2: 0.7 });
+  return it;
+}
 const r4 = (v) => Math.round(v * 10000) / 10000;
 
 // A Viewer shows a sequence of pages. For a single piece that's simply its pages;
@@ -28,6 +39,7 @@ export class Viewer {
       hl: { c: HL_COLORS[0].c, size: 1 },
       stamp: { c: COLORS[1].c, size: 1, g: 'p' },
       text: { c: COLORS[2].c, size: 1 },
+      shape: { c: COLORS[1].c, size: 1, k: 'oval' },
       eraser: { size: 1 },
     };
     this.views = new Map(); // seq index -> {el, inner, ink, content, key}
@@ -82,6 +94,7 @@ export class Viewer {
     this.bind();
     this.layout();
     this.cropsNeeded();
+    window.__msViewer = this; // handy for debugging from the console
   }
 
   cropsNeeded() {
@@ -125,24 +138,45 @@ export class Viewer {
       );
     } else {
       const t = (name, label, tool) => railBtn(name, label, () => this.setTool(tool), { class: this.tool === tool ? 'active' : '' });
-      const st = this.style[this.tool] || {};
+      const st = this.selItem() || this.style[this.kindOf(this.tool)] || {};
       const swatch = el('span', { class: 'swatch', style: { background: st.c || '#999' } });
       const styleBtn = railBtn('palette', 'Color & size', (e, b) => this.styleMenu(b));
       styleBtn.querySelector('.ic').append(swatch);
       L.append(
         railBtn('check', 'Done', () => this.setTool('none'), { class: 'done' }),
+        t('select', 'Select', 'select'),
         t('pen', 'Pen', 'pen'),
         t('hl', 'Highlight', 'hl'),
         t('eraser', 'Eraser', 'eraser'),
+        railBtn('shapes', 'Shapes', (e, b) => this.shapeMenu(b), { class: this.tool === 'shape' ? 'active' : '' }),
         railBtn('stamp', 'Symbols', (e, b) => this.stampMenu(b), { class: this.tool === 'stamp' ? 'active' : '' }),
         t('text', 'Text', 'text'),
         styleBtn,
-        railBtn('hand', settings().fingerDraw ? 'Finger draws' : 'Pencil only', () => this.toggleFinger(), { class: settings().fingerDraw ? 'on' : '' }),
-        railBtn('undo', 'Undo', () => this.undo(), { id: 'undoBtn' }),
-        railBtn('redo', 'Redo', () => this.redo(), { id: 'redoBtn' }),
       );
     }
     this.label = el('div', { class: 'page-label', role: 'status' });
+    if (edit) {
+      R.append(
+        railBtn('undo', 'Undo', () => this.undo(), { id: 'undoBtn' }),
+        railBtn('redo', 'Redo', () => this.redo(), { id: 'redoBtn' }),
+        ...(this.sel ? [
+          railBtn('copy', 'Copy mark', () => this.duplicateSel()),
+          railBtn('trash', 'Delete mark', () => this.deleteSel(), { class: 'danger' }),
+        ] : [
+          railBtn('hand', settings().fingerDraw ? 'Finger draws' : 'Pencil only', () => this.toggleFinger(), { class: settings().fingerDraw ? 'on' : '' }),
+          railBtn('zoomIn', 'Zoom in', () => this.setZoom(this.zoom * 1.25)),
+          railBtn('zoomOut', 'Zoom out', () => this.setZoom(this.zoom / 1.25)),
+        ]),
+        el('div', { class: 'spacer' }),
+        this.label,
+        railBtn('left', 'Back', () => this.turn(-1), { class: 'turn' }),
+        railBtn('right', 'Next', () => this.turn(1), { class: 'turn' }),
+      );
+      this.updateLabel();
+      this.updateUndo();
+      this.stage.classList.toggle('finger-draw', this.fingerActive());
+      return;
+    }
     R.append(
       railBtn('zoomIn', 'Zoom in', () => this.setZoom(this.zoom * 1.25)),
       railBtn('zoomOut', 'Zoom out', () => this.setZoom(this.zoom / 1.25)),
@@ -155,7 +189,14 @@ export class Viewer {
     );
     this.updateLabel();
     this.updateUndo();
-    this.stage.classList.toggle('finger-draw', edit && settings().fingerDraw);
+    this.stage.classList.toggle('finger-draw', this.fingerActive());
+  }
+
+  // Tools placed with a deliberate tap (select, shapes, symbols, text) always take
+  // fingers; drawing tools only when "Finger draws" is on.
+  fingerActive() {
+    if (this.tool === 'none') return false;
+    return settings().fingerDraw || ['select', 'shape', 'stamp', 'text'].includes(this.tool);
   }
 
   toggleRails(hide) {
@@ -228,12 +269,18 @@ export class Viewer {
     this.popover(anchor, el('div', {}, this.program ? null : el('div', { class: 'pop-title' }, 'Go to page'), wrap), 'wide');
   }
 
+  // the style group an item (or tool) belongs to
+  kindOf(t) { return t === 'none' || t === 'eraser' || t === 'select' ? 'pen' : t; }
+  markSizes(kind) { return kind === 'hl' ? HL_SIZES : kind === 'shape' ? SHAPE_SIZES : kind === 'stamp' || kind === 'text' ? STAMP_SIZES : PEN_SIZES; }
+
   styleMenu(anchor) {
-    const tool = this.tool === 'none' || this.tool === 'eraser' ? 'pen' : this.tool;
+    const selItem = this.selItem();
+    if (selItem) return this.selStyleMenu(anchor, selItem);
+    const tool = this.kindOf(this.tool);
     const st = this.style[tool];
     const colors = tool === 'hl' ? HL_COLORS : COLORS;
     const wrap = el('div', { class: 'style-pop' });
-    wrap.append(el('div', { class: 'pop-title' }, tool === 'hl' ? 'Highlighter' : tool === 'stamp' ? 'Symbols' : tool === 'text' ? 'Text' : 'Pen'));
+    wrap.append(el('div', { class: 'pop-title' }, { hl: 'Highlighter', stamp: 'Symbols', text: 'Text', shape: 'Shapes' }[tool] || 'Pen'));
     const row = el('div', { class: 'swatches' });
     for (const c of colors) {
       const b = el('button', { class: 'sw' + (st.c === c.c ? ' on' : ''), style: { background: c.c }, 'aria-label': c.name, type: 'button' });
@@ -255,6 +302,81 @@ export class Viewer {
     this.popover(anchor, wrap);
   }
 
+  // Change colour / size of the selected mark.
+  selStyleMenu(anchor, it) {
+    const kind = it.t;
+    const sizes = this.markSizes(kind);
+    const cur = kind === 'stamp' || kind === 'text' ? it.s : it.w;
+    let curSize = 0;
+    sizes.forEach((v, k) => { if (Math.abs(v - cur) < Math.abs(sizes[curSize] - cur)) curSize = k; });
+    const colors = kind === 'hl' ? HL_COLORS : COLORS;
+    const wrap = el('div', { class: 'style-pop' });
+    wrap.append(el('div', { class: 'pop-title' }, 'Change this mark'));
+    const row = el('div', { class: 'swatches' });
+    for (const c of colors) {
+      const b = el('button', { class: 'sw' + (it.c === c.c ? ' on' : ''), style: { background: c.c }, 'aria-label': c.name, type: 'button' });
+      b.addEventListener('click', () => { this.closePopover(); this.editSel((x) => ({ ...x, c: c.c })); });
+      row.append(b);
+    }
+    wrap.append(row);
+    const sz = el('div', { class: 'sizes' });
+    ['Thin', 'Medium', 'Thick'].forEach((name, k) => {
+      const dot = el('span', { class: 'dot', style: { width: 8 + k * 8 + 'px', height: 8 + k * 8 + 'px', background: it.c } });
+      const b = el('button', { class: 'sz' + (curSize === k ? ' on' : ''), type: 'button', 'aria-label': name }, dot);
+      b.addEventListener('click', () => {
+        this.closePopover();
+        this.editSel((x) => {
+          if (x.t === 'stamp' || x.t === 'text') return { ...x, s: sizes[k] };
+          if (x.t === 'pen' || x.t === 'hl') return { ...x, w: sizes[k] };
+          return { ...x, w: sizes[k] };
+        });
+      });
+      sz.append(b);
+    });
+    wrap.append(sz);
+    if (kind === 'text') {
+      const ed = el('button', { class: 'mitem', type: 'button' }, icon('text'), el('span', {}, 'Change the words'));
+      ed.addEventListener('click', async () => {
+        this.closePopover();
+        const g = await ask('Text', it.g, { okLabel: 'Change' });
+        if (g && g.trim()) this.editSel((x) => ({ ...x, g: g.trim().slice(0, 200) }));
+      });
+      wrap.append(ed);
+    }
+    if (it.t === 'shape') {
+      const sw = el('div', { class: 'shape-swap' });
+      for (const sh of SHAPES.filter((x) => !!x.box === !!SHAPE_BY_K[it.k]?.box)) {
+        const c = el('canvas', { width: 96, height: 96 });
+        drawItem(c.getContext('2d'), shapePreview(sh.k, '#111'), 96);
+        const b = el('button', { class: 'stamp-btn small' + (sh.k === it.k ? ' on' : ''), type: 'button', 'aria-label': sh.label, title: sh.label }, c);
+        b.addEventListener('click', () => { this.closePopover(); this.editSel((x) => ({ ...x, k: sh.k })); });
+        sw.append(b);
+      }
+      wrap.append(el('div', { class: 'pop-title' }, 'Change shape'), sw);
+    }
+    const del = el('button', { class: 'mitem danger', type: 'button' }, icon('trash'), el('span', {}, 'Delete this mark'));
+    del.addEventListener('click', () => { this.closePopover(); this.deleteSel(); });
+    wrap.append(del);
+    this.popover(anchor, wrap);
+  }
+
+  shapeMenu(anchor) {
+    const st = this.style.shape;
+    const grid = el('div', { class: 'stamp-grid' });
+    for (const sh of SHAPES) {
+      const c = el('canvas', { width: 120, height: 120 });
+      drawItem(c.getContext('2d'), shapePreview(sh.k, '#111'), 120);
+      const b = el('button', { class: 'stamp-btn' + (st.k === sh.k && this.tool === 'shape' ? ' on' : ''), 'aria-label': sh.label, title: sh.label, type: 'button' }, c);
+      b.addEventListener('click', () => {
+        st.k = sh.k; this.saveStyle(); this.closePopover(); this.setTool('shape');
+        const name = sh.label.toLowerCase(), an = /^[aeiou]/.test(name) ? 'an' : 'a';
+        toast(SHAPE_BY_K[sh.k].box ? `Tap to place ${an} ${name}, or drag to draw one` : `Drag to draw ${an} ${name}, or tap to place one`);
+      });
+      grid.append(b);
+    }
+    this.popover(anchor, el('div', {}, el('div', { class: 'pop-title' }, 'Tap a shape, then tap or drag on the music'), grid), 'wide');
+  }
+
   stampMenu(anchor) {
     const st = this.style.stamp;
     const grid = el('div', { class: 'stamp-grid' });
@@ -273,6 +395,7 @@ export class Viewer {
   setTool(t) {
     if (t !== 'none') this.lastTool = t;
     this.tool = t;
+    if (!['select', 'shape', 'stamp', 'text'].includes(t)) this.clearSel(false);
     this.closePopover();
     this.renderRails();
   }
@@ -362,6 +485,7 @@ export class Viewer {
       this.showContent(i, v);
     });
     this.updateLabel();
+    this.drawSel();
     clearTimeout(this.prefetchT);
     this.prefetchT = setTimeout(() => this.prefetch(), 250);
   }
@@ -508,6 +632,7 @@ export class Viewer {
     if (this.program && e.item !== before) toast(`${e.item + 1}. ${e.doc.title}`, 1600);
   }
   goTo(i) {
+    if (this.sel) this.clearSel();
     this.page = clamp(i, 0, this.seq.length - 1);
     store.kvSet(this.lastKey, this.page);
     this.layout();
@@ -555,7 +680,8 @@ export class Viewer {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (s.keysNext.includes(e.key) || s.keysNext.includes(e.code)) { e.preventDefault(); if (!e.repeat) this.turn(1); }
       else if (s.keysPrev.includes(e.key) || s.keysPrev.includes(e.code)) { e.preventDefault(); if (!e.repeat) this.turn(-1); }
-      else if (e.key === 'Escape') { if (this.pop) this.closePopover(); else if (this.tool !== 'none') this.setTool('none'); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && this.sel) { e.preventDefault(); this.deleteSel(); }
+      else if (e.key === 'Escape') { if (this.pop) this.closePopover(); else if (this.sel) this.clearSel(); else if (this.tool !== 'none') this.setTool('none'); }
       else if (e.key === '+' || e.key === '=') this.setZoom(this.zoom * 1.25);
       else if (e.key === '-') this.setZoom(this.zoom / 1.25);
     };
@@ -564,7 +690,7 @@ export class Viewer {
     // Pencil must never scroll the page, and fingers must not scroll while drawing
     this.onTouchStart = (e) => {
       const stylus = [...e.touches].some((t) => t.touchType === 'stylus');
-      if (stylus || (this.tool !== 'none' && settings().fingerDraw && e.touches.length === 1)) { e.preventDefault(); return; }
+      if (stylus || (this.fingerActive() && e.touches.length === 1)) { e.preventDefault(); return; }
       if (e.touches.length === 2) {
         const [a, b] = e.touches;
         this.pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: this.zoom, s: 1, cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2 };
@@ -579,7 +705,7 @@ export class Viewer {
     };
     this.onTouchMove = (e) => {
       const stylus = [...e.touches].some((t) => t.touchType === 'stylus');
-      if (stylus || (this.tool !== 'none' && settings().fingerDraw && e.touches.length === 1 && !this.pinch)) { e.preventDefault(); return; }
+      if (stylus || (this.fingerActive() && e.touches.length === 1 && !this.pinch)) { e.preventDefault(); return; }
       if (this.pinch && e.touches.length === 2) {
         e.preventDefault();
         const [a, b] = e.touches;
@@ -604,7 +730,7 @@ export class Viewer {
       const g = this.gesture;
       this.gesture = null;
       if (!g || e.changedTouches.length !== 1 || e.changedTouches[0].touchType === 'stylus') return;
-      if (this.tool !== 'none' && settings().fingerDraw) return;
+      if (this.fingerActive()) return;
       const t = e.changedTouches[0];
       const dx = t.clientX - g.x, dy = t.clientY - g.y, dt = performance.now() - g.t;
       const scrolled = Math.abs(st.scrollLeft - g.sl) + Math.abs(st.scrollTop - g.st) > 6;
@@ -648,7 +774,7 @@ export class Viewer {
     }
     if (this.tool === 'none') return null;
     if (e.pointerType === 'mouse') return e.button === 0 ? this.tool : null;
-    if (e.pointerType === 'touch') return s.fingerDraw && !this.pinch ? this.tool : null;
+    if (e.pointerType === 'touch') return this.fingerActive() && !this.pinch ? this.tool : null;
     return null;
   }
 
@@ -676,7 +802,15 @@ export class Viewer {
     try { this.stage.setPointerCapture(e.pointerId); } catch {}
     const [x, y] = this.pointToPage(v, e);
     const { doc, pg } = this.seq[si];
-    this.active = { id: e.pointerId, tool, si, d: doc.id, pg, v, removed: [], down: [x, y], downT: performance.now() };
+    const base = { id: e.pointerId, tool, si, d: doc.id, pg, v, removed: [], down: [x, y], downT: performance.now() };
+
+    // grabbing the selected mark (its box or a handle) moves / resizes it
+    const h = e.target.closest('[data-h]');
+    if (h && this.sel && this.sel.si === si && tool !== 'pen' && tool !== 'hl' && tool !== 'eraser') {
+      const it = this.selItem();
+      if (it) { this.active = { ...base, manip: h.dataset.h, orig: it, b0: bbox(it), start: [x, y] }; return; }
+    }
+    this.active = base;
     if (tool === 'pen' || tool === 'hl') {
       const st = this.style[tool];
       const item = { id: uid(), pg, t: tool, c: st.c, w: (tool === 'hl' ? HL_SIZES : PEN_SIZES)[st.size], pts: [] };
@@ -684,7 +818,51 @@ export class Viewer {
       this.addPoint(e);
     } else if (tool === 'eraser') {
       this.eraseAt(x, y);
+    } else if (tool === 'select') {
+      const hit = this.pickAt(si, x, y);
+      if (hit) {
+        this.setSel({ si, d: doc.id, id: hit.id });
+        this.active = { ...base, manip: 'move', orig: hit, b0: bbox(hit), start: [x, y] };
+      } else this.clearSel();
+    } else if (tool === 'shape') {
+      const st = this.style.shape;
+      this.clearSel();
+      this.active.shape = { id: uid(), pg, t: 'shape', k: st.k, c: st.c, w: SHAPE_SIZES[st.size], x1: r4(x), y1: r4(y), x2: r4(x), y2: r4(y) };
     }
+  }
+
+  // The mark under a tap: lines you touch win, then the smallest box you're inside.
+  pickAt(si, x, y) {
+    const items = this.itemsOn(si);
+    const area = (it) => { const b = bbox(it); return (b.x1 - b.x0) * (b.y1 - b.y0); };
+    const touched = items.filter((it) => hitTest(it, x, y, 0.012)).sort((p, q) => area(p) - area(q));
+    if (touched.length) return touched[0];
+    const pad = 0.01;
+    const inside = items.filter((it) => { const b = bbox(it); return x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad; })
+      .sort((p, q) => area(p) - area(q));
+    return inside[0] || null;
+  }
+
+  // New version of the selected mark while its box or a handle is dragged.
+  manipulated(a, x, y) {
+    const dx = x - a.start[0], dy = y - a.start[1];
+    const o = a.orig, b0 = a.b0;
+    if (a.manip === 'move') return transform(o, b0, { x0: b0.x0 + dx, y0: b0.y0 + dy, x1: b0.x1 + dx, y1: b0.y1 + dy });
+    if (a.manip === 'p1') return { ...o, x1: r4(o.x1 + dx), y1: r4(o.y1 + dy) };
+    if (a.manip === 'p2') return { ...o, x2: r4(o.x2 + dx), y2: r4(o.y2 + dy) };
+    const b = { ...b0 }, m = a.manip, min = 0.012;
+    if (m.includes('w')) b.x0 = Math.min(b0.x0 + dx, b0.x1 - min);
+    if (m.includes('e')) b.x1 = Math.max(b0.x1 + dx, b0.x0 + min);
+    if (m.includes('n')) b.y0 = Math.min(b0.y0 + dy, b0.y1 - min);
+    if (m.includes('s')) b.y1 = Math.max(b0.y1 + dy, b0.y0 + min);
+    const keep = o.t === 'stamp' || o.t === 'text' || (o.t === 'shape' && SHAPE_BY_K[o.k]?.even);
+    if (keep) { // keep proportions, pinned at the opposite corner
+      const k = Math.max((b.x1 - b.x0) / (b0.x1 - b0.x0), (b.y1 - b.y0) / (b0.y1 - b0.y0));
+      const w = (b0.x1 - b0.x0) * k, hh = (b0.y1 - b0.y0) * k;
+      if (m.includes('w')) b.x0 = b0.x1 - w; else b.x1 = b0.x0 + w;
+      if (m.includes('n')) b.y0 = b0.y1 - hh; else b.y1 = b0.y0 + hh;
+    }
+    return transform(o, b0, b);
   }
 
   addPoint(e) {
@@ -706,7 +884,20 @@ export class Viewer {
     if (!a || a.id !== e.pointerId) return;
     e.preventDefault();
     if (a.item) this.addPoint(e);
-    else if (a.tool === 'eraser') {
+    else if (a.manip) {
+      const [x, y] = this.pointToPage(a.v, e);
+      a.temp = this.manipulated(a, x, y);
+      a.v.ink.redraw(this.itemsOn(a.si).map((it) => (it.id === a.orig.id ? a.temp : it)));
+      this.drawSel(a.temp);
+    } else if (a.shape) {
+      const [x, y] = this.pointToPage(a.v, e);
+      const sh = a.shape;
+      let dx = x - sh.x1, dy = y - sh.y1;
+      if (SHAPE_BY_K[sh.k]?.even) { const d = Math.max(Math.abs(dx), Math.abs(dy)); dx = Math.sign(dx || 1) * d; dy = Math.sign(dy || 1) * d; }
+      sh.x2 = r4(sh.x1 + dx); sh.y2 = r4(sh.y1 + dy);
+      if (Math.hypot(dx, dy) > 0.008) a.moved = true;
+      a.v.ink.redraw([...this.itemsOn(a.si), sh]);
+    } else if (a.tool === 'eraser') {
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
       for (const ev of evs.length ? evs : [e]) { const [x, y] = this.pointToPage(a.v, ev); this.eraseAt(x, y); }
     }
@@ -727,6 +918,27 @@ export class Viewer {
       if (!a.item.pts.length) return;
       this.commit({ add: [{ d: a.d, it: a.item }] });
       a.v.ink.redraw(this.itemsOn(a.si));
+    } else if (a.manip) {
+      const t = a.temp;
+      if (t && JSON.stringify(t) !== JSON.stringify(a.orig)) {
+        const nu = { ...t, id: uid() };
+        this.removeItems([{ d: a.d, it: a.orig }]);
+        this.addItems([{ d: a.d, it: nu }]);
+        this.pushOp({ remove: [{ d: a.d, it: a.orig }], add: [{ d: a.d, it: nu }] });
+        this.sel = { si: a.si, d: a.d, id: nu.id };
+      }
+      a.v.ink.redraw(this.itemsOn(a.si));
+      this.drawSel();
+    } else if (a.shape) {
+      const sh = a.shape;
+      if (!a.moved) { // a tap places a ready-made shape centred on the spot
+        const def = SHAPE_BY_K[sh.k].def;
+        const [x, y] = a.down;
+        Object.assign(sh, { x1: r4(x - def[0] / 2), y1: r4(y - def[1] / 2), x2: r4(x + def[0] / 2), y2: r4(y + def[1] / 2) });
+      }
+      this.commit({ add: [{ d: a.d, it: sh }] });
+      a.v.ink.redraw(this.itemsOn(a.si));
+      this.setSel({ si: a.si, d: a.d, id: sh.id });
     } else if (a.tool === 'eraser') {
       if (a.removed.length) this.pushOp({ remove: a.removed });
     } else if (a.tool === 'stamp' || a.tool === 'text') {
@@ -741,7 +953,83 @@ export class Viewer {
       const item = { id: uid(), pg: a.pg, t: a.tool, g, c: st.c, s: STAMP_SIZES[st.size], x: r4(x), y: r4(y) };
       this.commit({ add: [{ d: a.d, it: item }] });
       a.v.ink.redraw(this.itemsOn(a.si));
+      this.setSel({ si: a.si, d: a.d, id: item.id });
     }
+  }
+
+  // ---------------- selection ----------------
+  selItem() {
+    if (!this.sel) return null;
+    return this.anns.get(this.sel.d)?.items[this.sel.id] || null;
+  }
+  setSel(sel) {
+    const had = !!this.sel;
+    this.sel = sel;
+    this.drawSel();
+    if (had !== !!sel) this.renderRails();
+  }
+  clearSel(render = true) {
+    if (this.selEl) { this.selEl.remove(); this.selEl = null; }
+    if (!this.sel) return;
+    this.sel = null;
+    if (render) this.renderRails();
+  }
+  // Box with big handles around the selected mark (or a preview while dragging).
+  drawSel(preview) {
+    if (this.selEl) { this.selEl.remove(); this.selEl = null; }
+    if (!this.sel) return;
+    const it = preview || this.selItem();
+    if (!it) { this.clearSel(); return; }
+    const v = this.views.get(this.sel.si);
+    if (!v) return;
+    const W = v.innerW;
+    const b = bbox(it);
+    const minU = 46 / W; // keep the box big enough to grab with a thumb
+    let { x0, y0, x1, y1 } = b;
+    if (x1 - x0 < minU) { const c = (x0 + x1) / 2; x0 = c - minU / 2; x1 = c + minU / 2; }
+    if (y1 - y0 < minU) { const c = (y0 + y1) / 2; y0 = c - minU / 2; y1 = c + minU / 2; }
+    const o = el('div', { class: 'sel-overlay' });
+    o.append(el('div', { class: 'sel-box', 'data-h': 'move', style: { left: x0 * W + 'px', top: y0 * W + 'px', width: (x1 - x0) * W + 'px', height: (y1 - y0) * W + 'px' } }));
+    // corner handles sit just outside the box so they don't hide a small mark
+    const handle = (hx, hy, h, ox = 0, oy = 0) => o.append(el('div', { class: 'sel-handle', 'data-h': h, style: { left: hx * W + ox + 'px', top: hy * W + oy + 'px' } }));
+    const off = 14;
+    if (isLineShape(it)) { handle(it.x1, it.y1, 'p1'); handle(it.x2, it.y2, 'p2'); }
+    else { handle(x0, y0, 'nw', -off, -off); handle(x1, y0, 'ne', off, -off); handle(x0, y1, 'sw', -off, off); handle(x1, y1, 'se', off, off); }
+    v.inner.append(o);
+    this.selEl = o;
+  }
+  // Replace the selected mark with a changed copy (colour, size, shape, words…).
+  editSel(fn) {
+    const it = this.selItem();
+    if (!it) return;
+    const d = this.sel.d;
+    const nu = { ...fn(it), id: uid() };
+    this.removeItems([{ d, it }]);
+    this.addItems([{ d, it: nu }]);
+    this.pushOp({ remove: [{ d, it }], add: [{ d, it: nu }] });
+    this.sel.id = nu.id;
+    this.views.get(this.sel.si)?.ink.redraw(this.itemsOn(this.sel.si));
+    this.drawSel();
+  }
+  deleteSel() {
+    const it = this.selItem();
+    if (!it) return;
+    const { d, si } = this.sel;
+    this.removeItems([{ d, it }]);
+    this.pushOp({ remove: [{ d, it }] });
+    this.clearSel();
+    this.views.get(si)?.ink.redraw(this.itemsOn(si));
+  }
+  duplicateSel() {
+    const it = this.selItem();
+    if (!it) return;
+    const { d, si } = this.sel;
+    const b = bbox(it), off = 0.025;
+    const nu = { ...transform(it, b, { x0: b.x0 + off, y0: b.y0 + off, x1: b.x1 + off, y1: b.y1 + off }), id: uid() };
+    this.addItems([{ d, it: nu }]);
+    this.pushOp({ add: [{ d, it: nu }] });
+    this.views.get(si)?.ink.redraw(this.itemsOn(si));
+    this.setSel({ si, d, id: nu.id });
   }
 
   cancelStroke() {
@@ -826,6 +1114,7 @@ export class Viewer {
       if (at >= 0) this.goTo(at);
     }
     this.updateUndo();
+    this.drawSel();
   }
   updateUndo() {
     const u = this.left.querySelector('#undoBtn'), r = this.left.querySelector('#redoBtn');

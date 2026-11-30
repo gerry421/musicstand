@@ -1,5 +1,5 @@
 // Settings: page turning + pedal, account, people (admin), sync, storage.
-import { settings, setSetting, keyLabel, DEFAULTS } from './settings.js';
+import { settings, setSetting, keyLabel, DEFAULTS, THEMES, applyTheme } from './settings.js';
 import { api, profileKey } from './api.js';
 import { syncNow, lastStatus } from './sync.js';
 import * as store from './store.js';
@@ -90,6 +90,25 @@ export async function openSettings({ session, version, onSignOut, onSwitch, onRe
     keysLine,
     el('div', { class: 'btn-row' }, learn, resetKeys),
   ));
+
+  const themes = el('div', { class: 'theme-grid', role: 'radiogroup', 'aria-label': 'Theme' });
+  for (const t of THEMES) {
+    const card = el('button', { class: 'theme-card' + (settings().theme === t.id ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(settings().theme === t.id) },
+      el('span', { class: 'theme-swatch', style: { background: t.colors[0] } },
+        el('span', { class: 'ts-rail', style: { background: t.colors[1] } }),
+        el('span', { class: 'ts-accent', style: { background: t.colors[2] } }),
+        el('span', { class: 'ts-page' })),
+      el('span', { class: 'theme-name' }, t.name),
+      el('span', { class: 'theme-note' }, t.note));
+    card.addEventListener('click', () => {
+      setSetting('theme', t.id);
+      applyTheme(t.id);
+      themes.querySelectorAll('.theme-card').forEach((c) => { c.classList.remove('on'); c.setAttribute('aria-checked', 'false'); });
+      card.classList.add('on'); card.setAttribute('aria-checked', 'true');
+    });
+    themes.append(card);
+  }
+  body.append(section('Appearance', themes));
 
   body.append(section('Display & markings',
     toggle('Trim white margins (bigger music)', 'trim', refresh),

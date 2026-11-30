@@ -13,7 +13,24 @@ export const DEFAULTS = {
   nightMode: false,        // inverted pages for dark stages
   turnStep: 'view',        // 'view' = by the number of pages showing, 'one' = always one page
   bigButtons: true,
+  theme: 'midnight',
 };
+
+// Looks the app can wear. `colors` are just for the little preview in Settings.
+export const THEMES = [
+  { id: 'midnight', name: 'Midnight', note: 'Deep navy with warm gold', colors: ['#0e1320', '#1a2234', '#e8b04b'] },
+  { id: 'ivory', name: 'Ivory', note: 'Light, like good paper', colors: ['#f3efe6', '#fffdf8', '#8c2f39'] },
+  { id: 'graphite', name: 'Graphite', note: 'Quiet neutral grey', colors: ['#161719', '#232427', '#7aa7ff'] },
+  { id: 'contrast-dark', name: 'High contrast dark', note: 'Black and white, yellow highlights', colors: ['#000000', '#000000', '#ffd400'] },
+  { id: 'contrast-light', name: 'High contrast light', note: 'White and black, strong blue', colors: ['#ffffff', '#ffffff', '#0038b8'] },
+];
+
+export function applyTheme(id = settings().theme) {
+  const t = THEMES.find((x) => x.id === id) || THEMES[0];
+  document.documentElement.dataset.theme = t.id;
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.setAttribute('content', t.colors[0]);
+}
 
 let cache = null;
 export function settings() {

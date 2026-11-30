@@ -9,11 +9,12 @@ import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } f
 import { exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage } from './pdftools.js';
 import { initSync, syncNow, syncSoon, lastStatus } from './sync.js';
 import { openSettings } from './account.js';
+import { applyTheme } from './settings.js';
 import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, deleteProgram } from './programs.js';
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid } from './ui.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -591,6 +592,7 @@ function programRowMenu(prog, anchor, inEditor = false) {
 
 // ---------------- boot ----------------
 async function boot() {
+  applyTheme();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('No offline support:', e.message));
   }
