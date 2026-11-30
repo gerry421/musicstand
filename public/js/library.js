@@ -126,9 +126,108 @@ export async function renderLibrary(root, h) {
           el('span', { class: 'lib-title' }, d.title),
           el('span', { class: 'lib-sub' }, `${where}${d.pageCount} page${d.pageCount === 1 ? '' : 's'} · ${kind} · ${fmtDate(d.created)}`, notUp ? el('span', { class: 'pending' }, ' · not synced yet') : null))),
       el('button', { class: 'lib-more', type: 'button', 'aria-label': 'Options for ' + d.title }, icon('more')));
-    row.querySelector('.lib-open').addEventListener('click', () => h.onOpen(d));
+    row.querySelector('.lib-open').addEventListener('click', (e) => { if (dragJustEnded()) { e.preventDefault(); return; } h.onOpen(d); });
     row.querySelector('.lib-more').addEventListener('click', (e) => h.onRowMenu(d, e.currentTarget));
+    makeDraggable(row, d);
     return row;
+  }
+
+  // ---- moving a piece into a folder by dragging ----
+  // Computer: drag the card onto a folder (or onto a folder name in the path at
+  // the top, to move it back out). iPad: press and hold the card until it lifts,
+  // then slide it onto the folder.
+  const DRAG_TYPE = 'application/x-musicstand-piece';
+  let dragEndedAt = 0;
+  const dragJustEnded = () => Date.now() - dragEndedAt < 400;
+  const targets = () => [...wrap.querySelectorAll('[data-drop-folder]')];
+  const ready = (on) => targets().forEach((t) => t.classList.toggle('drop-ready', on));
+  const hover = (t) => targets().forEach((x) => x.classList.toggle('drop-on', x === t));
+  async function drop(t, d) {
+    if (!t) return;
+    const to = t.dataset.dropFolder || null;
+    if ((parentOf(d) || null) === to) return;
+    await h.onMovePiece(d, to);
+  }
+
+  function makeDraggable(row, d) {
+    row.querySelectorAll('img').forEach((i) => { i.draggable = false; });
+    // mouse / trackpad
+    row.draggable = true;
+    row.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData(DRAG_TYPE, d.id);
+      e.dataTransfer.effectAllowed = 'move';
+      row.classList.add('dragging');
+      ready(true);
+    });
+    row.addEventListener('dragend', () => { row.classList.remove('dragging'); ready(false); hover(null); dragEndedAt = Date.now(); });
+
+    // touch: press and hold, then slide
+    let timer = 0, start = null, ghost = null, over = null;
+    const cancel = () => { clearTimeout(timer); timer = 0; start = null; };
+    const finish = () => {
+      if (ghost) { ghost.remove(); ghost = null; }
+      row.classList.remove('dragging'); ready(false); hover(null);
+      dragEndedAt = Date.now();
+    };
+    row.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || e.target.closest('.lib-more')) return;
+      const t = e.touches[0];
+      start = { x: t.clientX, y: t.clientY };
+      timer = setTimeout(() => {
+        timer = 0;
+        navigator.vibrate?.(15);
+        row.classList.add('dragging');
+        ready(true);
+        ghost = el('div', { class: 'drag-ghost' }, row.querySelector('.thumb')?.cloneNode(true) || '', el('span', {}, d.title));
+        ghost.style.left = start.x - 40 + 'px'; ghost.style.top = start.y - 50 + 'px';
+        document.body.append(ghost);
+      }, 450);
+    }, { passive: true });
+    row.addEventListener('touchmove', (e) => {
+      const t = e.touches[0];
+      if (!ghost) {
+        // moved before the hold finished: it's a scroll, not a drag
+        if (start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) cancel();
+        return;
+      }
+      e.preventDefault(); // hold the list still while dragging
+      ghost.style.left = t.clientX - 40 + 'px'; ghost.style.top = t.clientY - 50 + 'px';
+      const hit = document.elementFromPoint(t.clientX, t.clientY);
+      over = hit && hit.closest('[data-drop-folder]');
+      hover(over);
+      // near the top or bottom edge, scroll the list
+      const mr = main.getBoundingClientRect();
+      if (t.clientY < mr.top + 70) main.scrollTop -= 14; else if (t.clientY > mr.bottom - 70) main.scrollTop += 14;
+    }, { passive: false });
+    const end = (e) => {
+      if (timer) { cancel(); return; }
+      if (!ghost) return;
+      if (e.cancelable) e.preventDefault();
+      const t = over;
+      finish();
+      over = null;
+      drop(t, d);
+    };
+    row.addEventListener('touchend', end);
+    row.addEventListener('touchcancel', () => { cancel(); if (ghost) finish(); });
+    row.addEventListener('contextmenu', (e) => { if (ghost || timer) e.preventDefault(); }); // no long-press menu
+  }
+
+  // folders and the folder path at the top accept dropped pieces
+  function dropTarget(node, folderId) {
+    node.dataset.dropFolder = folderId || '';
+    node.addEventListener('dragover', (e) => {
+      if (![...e.dataTransfer.types].includes(DRAG_TYPE)) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move'; hover(node);
+    });
+    node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop-on'); });
+    node.addEventListener('drop', (e) => {
+      const id = e.dataTransfer.getData(DRAG_TYPE);
+      if (!id) return;
+      e.preventDefault();
+      const d = docsById.get(id);
+      if (d) drop(node, d);
+    });
   }
 
   function folderRow(f) {
@@ -144,6 +243,7 @@ export async function renderLibrary(root, h) {
       el('button', { class: 'lib-more', type: 'button', 'aria-label': 'Options for folder ' + f.name }, icon('more')));
     row.querySelector('.lib-open').addEventListener('click', () => openFolder(f.id));
     row.querySelector('.lib-more').addEventListener('click', (e) => h.onFolderMenu(f, e.currentTarget));
+    dropTarget(row, f.id);
     return row;
   }
 
@@ -173,11 +273,13 @@ export async function renderLibrary(root, h) {
     const crumbs = el('nav', { class: 'crumbs', 'aria-label': 'Folder path' });
     const top = el('button', { class: 'crumb' + (folder ? '' : ' here'), type: 'button' }, h.title);
     top.addEventListener('click', () => openFolder(null));
+    if (folder) dropTarget(top, null); // drop here to move a piece back to the top
     crumbs.append(top);
     for (const f of folderPath(folders, folder)) {
       crumbs.append(el('span', { class: 'sep' }, '›'));
       const b = el('button', { class: 'crumb' + (f.id === folder ? ' here' : ''), type: 'button' }, f.name);
       b.addEventListener('click', () => openFolder(f.id));
+      if (f.id !== folder) dropTarget(b, f.id);
       crumbs.append(b);
     }
     head.append(crumbs, search);

@@ -16,7 +16,7 @@ import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, 
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.7.2';
+export const VERSION = '1.8.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -194,6 +194,16 @@ async function showLibrary() {
     onImport: importFlow,
     onScan: scanFlow,
     onRowMenu: rowMenu,
+    onMovePiece: async (d, folderId) => {
+      const doc = await store.getDoc(d.id);
+      doc.folder = folderId;
+      doc.updated = Date.now();
+      await store.putDoc(doc);
+      syncSoon(800);
+      const name = folderId ? (await store.getRec('folders', folderId))?.name : 'the top level';
+      toast(`Moved “${doc.title}” to ${name}`);
+      showLibrary();
+    },
     onFolderMenu: folderMenu,
     onNewFolder: newFolder,
     onProgramOpen: openProgramEditor,
@@ -730,7 +740,12 @@ function setupDragDrop() {
   const zone = el('div', { class: 'drop-zone', 'aria-hidden': 'true' }, icon('upload'), el('b', {}), el('span', {}));
   document.body.append(zone);
   let depth = 0;
-  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  // only files dragged in from outside count; dragging something within the app
+  // (like moving a piece to a folder) never shows the "add music" frame
+  let internal = false;
+  document.addEventListener('dragstart', () => { internal = true; });
+  document.addEventListener('dragend', () => { internal = false; });
+  const hasFiles = (e) => !internal && [...(e.dataTransfer?.types || [])].includes('Files') && ![...(e.dataTransfer?.types || [])].includes('application/x-musicstand-piece');
   const ready = () => session && screen === 'library' && document.querySelector('.library') && !document.querySelector('.modal-back, .scanner');
   const show = () => {
     const f = currentFolder();

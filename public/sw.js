@@ -1,6 +1,6 @@
 // Offline support: the whole app is cached on first load, so music already on
 // the device opens with no internet (e.g. at a gig). Bump VERSION on each release.
-const VERSION = 'musicstand-1.7.2';
+const VERSION = 'musicstand-1.8.0';
 const ASSETS = [
   './', 'index.html', 'privacy.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/icons.js', 'js/api.js', 'js/store.js', 'js/settings.js', 'js/library.js',

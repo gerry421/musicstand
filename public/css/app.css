@@ -604,3 +604,14 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
 [data-theme="mid-century"] .rail.right .rbtn:not(.active):not(.done):not(.turn) .ic { color: #8f3a19; }
 [data-theme="light-academia"] .rbtn:not(.active):not(.done) .ic { color: #5a3a2a; }
 [data-theme="japandi"] .rbtn:not(.active):not(.done) .ic { color: #4f4a42; }
+
+/* dragging a piece into a folder */
+.lib-row.dragging { opacity: .45; }
+.drop-ready { outline: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; }
+.drop-on { outline: 3px solid var(--accent) !important; outline-offset: 3px; background: var(--accent-soft) !important; }
+.crumb.drop-ready { border-radius: 10px; }
+.lib-row { -webkit-touch-callout: none; }
+.drag-ghost { position: fixed; z-index: 400; pointer-events: none; display: flex; align-items: center; gap: 10px; max-width: 280px; padding: 8px 14px 8px 8px;
+  background: var(--surface); color: var(--text); border: 2px solid var(--accent); border-radius: 14px; box-shadow: var(--shadow); transform: rotate(-2deg); font-weight: 600; }
+.drag-ghost .thumb { width: 44px !important; height: 58px !important; aspect-ratio: auto !important; }
+.drag-ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
