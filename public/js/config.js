@@ -4,7 +4,7 @@
 // (APIs & Services › Credentials), with this site's address listed under
 // "Authorised JavaScript origins" and "Authorised redirect URIs", and the
 // Google Drive API turned on. Leave it empty to hide the Google Drive option.
-export const GOOGLE_CLIENT_ID = '';
+export const GOOGLE_CLIENT_ID = '513175415742-jr5gekn5t72trsg3nttct40n2042np1c.apps.googleusercontent.com';
 
 // Only change these for testing.
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
