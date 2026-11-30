@@ -67,7 +67,8 @@ export async function renderLibrary(root, h) {
   };
 
   function rail() {
-    left.replaceChildren(
+    // (filter: buttons that don't apply here are null, and the DOM would print "null")
+    left.replaceChildren(...[
       railBtn('library', 'Music', () => { view = 'music'; setLibraryView(view); rail(); draw(); }, { class: view === 'music' ? 'active' : '' }),
       railBtn('listMusic', 'Programs', () => { view = 'programs'; setLibraryView(view); rail(); draw(); }, { class: view === 'programs' ? 'active' : '' }),
       el('div', { class: 'rail-gap' }),
@@ -89,7 +90,7 @@ export async function renderLibrary(root, h) {
       el('div', { class: 'spacer' }),
       h.isLocal ? null : railBtn('sync', 'Sync', () => h.onSync(), { id: 'syncBtn' }),
       railBtn('settings', 'Settings', () => h.onSettings()),
-    );
+    ].filter(Boolean));
     setSyncState(h.syncState);
   }
 
