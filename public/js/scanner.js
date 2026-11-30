@@ -1,6 +1,7 @@
 // In-app scanner: take photos of sheet music (or pick them from Photos), find the
 // page edges, straighten the perspective, clean up the paper, and save as a PDF.
-import { el, icon, railBtn, toast, busy, pickFiles } from './ui.js';
+import { el, icon, railBtn, toast, busy, pickFiles, popMenu } from './ui.js';
+import { LOOKS, enhanceCanvas } from './enhance.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const MAX_SRC = 4200;   // longest side of the photo we work from
@@ -146,70 +147,12 @@ export function warp(src, cornersN) {
   return out;
 }
 
-// ---- clean-up filters ----
-// Estimate the paper brightness around every pixel (a big blur done on a 1/8
-// size copy), then divide it out: shadows and yellowed paper become white.
-export function enhance(canvas, mode) {
-  if (mode === 'original') return canvas;
-  const W = canvas.width, H = canvas.height;
-  const g = canvas.getContext('2d', { willReadFrequently: true });
-  const img = g.getImageData(0, 0, W, H);
-  const d = img.data;
-  const F = 8;
-  const sw = Math.ceil(W / F), sh = Math.ceil(H / F);
-  const small = new Float32Array(sw * sh);
-  const cnt = new Uint16Array(sw * sh);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = (y * W + x) * 4;
-    const k = ((y / F) | 0) * sw + ((x / F) | 0);
-    small[k] += (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; cnt[k]++;
-  }
-  for (let k = 0; k < small.length; k++) small[k] /= cnt[k] || 1;
-  // background = local max-ish: blur of a dilated copy so dark notes don't pull it down
-  const dil = new Float32Array(sw * sh);
-  const R1 = 2;
-  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
-    let m = 0;
-    for (let yy = Math.max(0, y - R1); yy <= Math.min(sh - 1, y + R1); yy++)
-      for (let xx = Math.max(0, x - R1); xx <= Math.min(sw - 1, x + R1); xx++) m = Math.max(m, small[yy * sw + xx]);
-    dil[y * sw + x] = m;
-  }
-  const I = new Float64Array((sw + 1) * (sh + 1));
-  for (let y = 0; y < sh; y++) {
-    let row = 0;
-    for (let x = 0; x < sw; x++) { row += dil[y * sw + x]; I[(y + 1) * (sw + 1) + x + 1] = I[y * (sw + 1) + x + 1] + row; }
-  }
-  const R = Math.max(3, Math.round(Math.max(sw, sh) / 40));
-  const bg = new Float32Array(sw * sh);
-  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
-    const x0 = Math.max(0, x - R), x1 = Math.min(sw, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(sh, y + R + 1);
-    const s = I[y1 * (sw + 1) + x1] - I[y0 * (sw + 1) + x1] - I[y1 * (sw + 1) + x0] + I[y0 * (sw + 1) + x0];
-    bg[y * sw + x] = Math.max(40, s / ((x1 - x0) * (y1 - y0)));
-  }
-  const bgAt = (x, y) => {
-    const fx = clamp(x / F - 0.5, 0, sw - 1), fy = clamp(y / F - 0.5, 0, sh - 1);
-    const x0 = fx | 0, y0 = fy | 0, x1 = Math.min(sw - 1, x0 + 1), y1 = Math.min(sh - 1, y0 + 1);
-    const ax = fx - x0, ay = fy - y0;
-    const t = bg[y0 * sw + x0] + (bg[y0 * sw + x1] - bg[y0 * sw + x0]) * ax;
-    const b = bg[y1 * sw + x0] + (bg[y1 * sw + x1] - bg[y1 * sw + x0]) * ax;
-    return t + (b - t) * ay;
-  };
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = (y * W + x) * 4;
-    const b = bgAt(x, y) * 0.94;
-    if (mode === 'color') {
-      for (let k = 0; k < 3; k++) d[i + k] = clamp((d[i + k] / b) * 255, 0, 255);
-    } else {
-      const l = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
-      let v = clamp((l / b) * 255, 0, 255);
-      if (mode === 'bw') v = v < 175 ? 0 : 255;
-      else v = clamp(255 - (255 - v) * 1.35, 0, 255); // 'clean' grey: deepen the ink a little
-      d[i] = d[i + 1] = d[i + 2] = v;
-    }
-  }
-  g.putImageData(img, 0, 0);
-  return canvas;
-}
+// ---- clean-up ----
+// The clean-up itself lives in enhance.js (also used for "Clean up pages" on
+// pieces already in the library).
+const LOOK_IDS = LOOKS.map((l) => l.id);
+export const lookLabel = (id) => (LOOKS.find((l) => l.id === id) || LOOKS[0]).label;
+export const STRENGTHS = [{ v: 0.3, label: 'Gentle' }, { v: 0.6, label: 'Normal' }, { v: 0.95, label: 'Strong' }];
 
 function rotateCanvas(c, deg) {
   if (!deg) return c;
@@ -225,8 +168,9 @@ function rotateCanvas(c, deg) {
 
 export async function processPage(p) {
   const warped = warp(p.src, p.corners);
-  const cleaned = enhance(warped, p.filter);
-  const out = rotateCanvas(cleaned, p.rotation);
+  const r = enhanceCanvas(warped, { look: p.filter, straighten: p.straighten !== false, strength: p.strength ?? 0.6 });
+  p.used = r.look; p.angle = r.angle;
+  const out = rotateCanvas(r.canvas, p.rotation);
   const blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', 0.9));
   return { blob, w: out.width, h: out.height };
 }
@@ -236,7 +180,10 @@ export async function processPage(p) {
 export function openScanner({ title = 'Scan music', startWithCamera = true } = {}) {
   return new Promise((resolve) => {
     const pages = [];
-    let filter = localStorage.getItem('musicstand.scanfilter') || 'clean';
+    let filter = localStorage.getItem('musicstand.scanfilter') || 'auto';
+    if (!LOOK_IDS.includes(filter)) filter = 'auto';
+    let straighten = localStorage.getItem('musicstand.scanstraighten') !== 'no';
+    let strength = +(localStorage.getItem('musicstand.scanstrength') || 0.6);
     const root = el('div', { class: 'scanner viewer' });
     const left = el('nav', { class: 'rail left' });
     const right = el('nav', { class: 'rail right' });
@@ -251,9 +198,9 @@ export function openScanner({ title = 'Scan music', startWithCamera = true } = {
       const b = busy('Reading photo…');
       try {
         for (const f of files) {
-          b.set(`Straightening page ${pages.length + 1}…`);
+          b.set(`Cleaning up page ${pages.length + 1}…`);
           const src = await loadBitmap(f);
-          const p = { src, corners: detectCorners(src), rotation: 0, filter };
+          const p = { src, corners: detectCorners(src), rotation: 0, filter, straighten, strength };
           await refresh(p);
           pages.push(p);
         }
@@ -355,23 +302,35 @@ export function openScanner({ title = 'Scan music', startWithCamera = true } = {
         });
       });
 
-      const setFilter = (f) => { p.filter = f; filter = f; localStorage.setItem('musicstand.scanfilter', f); rails(); };
+      const redo = async () => { if (showResult) { showResult = false; await preview(); } else rails(); };
+      const setFilter = (f) => { p.filter = f; filter = f; localStorage.setItem('musicstand.scanfilter', f); redo(); };
+      const lookMenu = (anchor) => popMenu(anchor, LOOKS.map((l) => ({
+        label: l.label + (l.id === 'auto' && p.used && p.filter === 'auto' ? ` (${lookLabel(p.used)})` : ''),
+        sub: l.note, on: p.filter === l.id, onclick: () => setFilter(l.id),
+      })), 'Page look');
       const rails = () => {
-        const fb = (f, label, ic) => railBtn(ic, label, () => setFilter(f), { class: p.filter === f ? 'active' : '' });
         left.replaceChildren(
           railBtn('trash', 'Delete page', () => { pages.splice(i, 1); showList(); }),
           railBtn('camera', 'Retake', async () => { pages.splice(i, 1); await camera(); }),
-          railBtn('rotate', 'Rotate', () => { p.rotation = (p.rotation + 90) % 360; toast(`Page will be turned ${p.rotation}°`, 1200); }),
-          railBtn('wand', 'Find edges', () => { p.corners = detectCorners(p.src); draw(); }),
-          railBtn('fit', 'Whole photo', () => { p.corners = [[0, 0], [1, 0], [1, 1], [0, 1]]; draw(); }),
+          railBtn('rotate', 'Rotate', () => { p.rotation = (p.rotation + 90) % 360; toast(`Page will be turned ${p.rotation}°`, 1200); if (showResult) redo(); }),
+          railBtn('wand', 'Find edges', () => { p.corners = detectCorners(p.src); if (showResult) redo(); else draw(); }),
+          railBtn('fit', 'Whole photo', () => { p.corners = [[0, 0], [1, 0], [1, 1], [0, 1]]; if (showResult) redo(); else draw(); }),
           el('div', { class: 'spacer' }),
         );
+        const look = railBtn('palette', lookLabel(p.filter), (e) => lookMenu(look));
+        const st = STRENGTHS.reduce((a, b) => (Math.abs(b.v - p.strength) < Math.abs(a.v - p.strength) ? b : a));
         right.replaceChildren(
-          fb('clean', 'Clean grey', 'sliders'),
-          fb('bw', 'Black & white', 'file'),
-          fb('color', 'Colour', 'palette'),
-          fb('original', 'Untouched', 'image'),
-          railBtn(showResult ? 'hide' : 'show', showResult ? 'Back to edges' : 'Preview', () => preview()),
+          look,
+          railBtn('sliders', st.label, () => {
+            const k = (STRENGTHS.indexOf(st) + 1) % STRENGTHS.length;
+            p.strength = strength = STRENGTHS[k].v; localStorage.setItem('musicstand.scanstrength', strength);
+            toast(`Clean-up: ${STRENGTHS[k].label}`, 1200); redo();
+          }, { disabled: p.filter === 'original' }),
+          railBtn('straighten', 'Straighten', () => {
+            p.straighten = straighten = !p.straighten; localStorage.setItem('musicstand.scanstraighten', straighten ? 'yes' : 'no');
+            toast(straighten ? 'Will straighten using the staff lines' : 'Straightening off', 1400); redo();
+          }, { class: p.straighten ? 'on' : '' }),
+          railBtn(showResult ? 'hide' : 'show', showResult ? 'Back to edges' : 'Preview', () => (showResult ? (showResult = false, editPage(i)) : preview())),
           el('div', { class: 'spacer' }),
           railBtn('check', 'Use page', async () => {
             const b = busy('Cleaning up page…');
@@ -381,13 +340,16 @@ export function openScanner({ title = 'Scan music', startWithCamera = true } = {
         );
       };
       const preview = async () => {
-        if (showResult) { showResult = false; editPage(i); return; }
         const b = busy('Cleaning up page…');
         try { await refresh(p); } finally { b.done(); }
         showResult = true;
         const img = el('img', { class: 'scan-preview', src: p.url });
         stage.replaceChildren(el('div', { class: 'crop-wrap preview' }, img));
         rails();
+        const bits = [];
+        if (p.filter === 'auto') bits.push(lookLabel(p.used));
+        if (Math.abs(p.angle || 0) >= 0.1) bits.push(`straightened ${Math.abs(p.angle).toFixed(1)}°`);
+        if (bits.length) toast(bits.join(' · '), 1800);
       };
       rails();
       requestAnimationFrame(fit);

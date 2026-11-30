@@ -6,7 +6,8 @@ import { renderLibrary, setSyncState, currentFolder, setCurrentFolder, setLibrar
 import { Viewer } from './viewer.js';
 import { openScanner } from './scanner.js';
 import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } from './docs.js';
-import { exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage } from './pdftools.js';
+import { exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage, cleanupInfo, restoreOriginalPages } from './pdftools.js';
+import { openCleanup } from './cleanup.js';
 import { initSync, syncNow, syncSoon, lastStatus } from './sync.js';
 import { openSettings } from './account.js';
 import { applyTheme } from './settings.js';
@@ -14,7 +15,7 @@ import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, 
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid } from './ui.js';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -511,13 +512,41 @@ async function deletePiece(doc) {
   showLibrary();
 }
 
-function rowMenu(doc, anchor) {
+async function cleanupPages(doc, v, pg = 0) {
+  await flushViewer();
+  const fresh = await store.getDoc(doc.id);
+  if (!(await store.getBlob(doc.id + ':src'))) return toast('This piece isn’t on this device yet');
+  if (!(await openCleanup(fresh, pg))) return;
+  const after = await store.getDoc(doc.id);
+  const { rebuildDerived } = await import('./docs.js');
+  await rebuildDerived(after);
+  syncSoon(500);
+  if (v) await v.reload({ doc: after }); else showLibrary();
+}
+
+async function restorePages(doc, v) {
+  const ok = await confirmBox('Put back the original pages?', 'This undoes the clean-up on this piece. Your markings stay, and move back with the pages.', 'Put back');
+  if (ok) editPdf(doc, v, 'Putting back the original pages…', async () => restoreOriginalPages(await store.getDoc(doc.id)));
+}
+
+async function cleanupItems(doc, v, pg) {
+  if (doc.kind !== 'pdf') return [];
+  const info = await cleanupInfo(doc);
+  return [
+    { label: 'Clean up pages…', icon: 'scanText', action: () => cleanupPages(doc, v, pg) },
+    info ? { label: 'Put back original pages', icon: 'undo', action: () => restorePages(doc, v) } : undefined,
+  ];
+}
+
+async function rowMenu(doc, anchor) {
+  const clean = await cleanupItems(doc, null, 0);
   popMenu(anchor, [
     { label: 'Open', icon: 'file', action: () => openPiece(doc) },
     { label: 'Rename', icon: 'rename', action: () => rename(doc) },
     { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
     { label: 'Add to a program…', icon: 'listPlus', action: async () => { if (await addToProgram(doc)) syncSoon(800); } },
     doc.kind === 'pdf' ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, null, anchor) } : undefined,
+    ...clean,
     { label: 'Export PDF with markings', icon: 'share', action: () => exportMarked(doc, true) },
     { label: doc.kind === 'pdf' ? 'Export clean PDF' : 'Export original file', icon: 'download', action: () => (doc.kind === 'pdf' ? exportMarked(doc, false) : shareOriginal(doc)) },
     session.mode === 'server' ? { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) } : undefined,
@@ -526,9 +555,10 @@ function rowMenu(doc, anchor) {
   ], doc.title);
 }
 
-function pieceMenu(doc, anchor, v) {
+async function pieceMenu(doc, anchor, v) {
   const pg = v.curPg();
   const isPdf = doc.kind === 'pdf';
+  const clean = await cleanupItems(doc, v, pg);
   popMenu(anchor, [
     { label: `Add page ${pg + 1} to a program…`, icon: 'listPlus', action: async () => { await v.save(); if (await addToProgram(doc, { from: pg, to: pg })) syncSoon(800); } },
     { label: 'Add pages to a program…', icon: 'listMusic', action: async () => {
@@ -541,6 +571,7 @@ function pieceMenu(doc, anchor, v) {
     { label: 'Rename', icon: 'rename', action: () => rename(doc, v) },
     { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
     isPdf ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, v, anchor) } : undefined,
+    ...clean,
     isPdf ? { label: `Rotate page ${pg + 1}`, icon: 'rotate', action: () => editPdf(doc, v, 'Rotating…', () => rotatePage(doc, pg)) } : undefined,
     isPdf && pg > 0 ? { label: `Move page ${pg + 1} earlier`, icon: 'left', action: () => editPdf(doc, v, 'Moving…', async () => { await movePage(doc, pg, pg - 1); v.page = pg - 1; }) } : undefined,
     isPdf && pg < doc.pageCount - 1 ? { label: `Move page ${pg + 1} later`, icon: 'right', action: () => editPdf(doc, v, 'Moving…', async () => { await movePage(doc, pg, pg + 1); v.page = pg + 1; }) } : undefined,

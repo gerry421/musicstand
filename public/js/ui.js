@@ -31,6 +31,7 @@ export function railBtn(iconName, label, onclick, extra = {}) {
     icon(iconName), el('span', { class: 'lbl' }, label));
   if (onclick) b.addEventListener('click', (e) => { e.stopPropagation(); onclick(e, b); });
   if (extra.id) b.id = extra.id;
+  if (extra.disabled) b.disabled = true;
   return b;
 }
 
@@ -169,8 +170,9 @@ export function popMenu(anchor, items, title) {
   if (title) p.append(el('div', { class: 'pop-title' }, title));
   p.append(el('div', { class: 'menu' }, items.filter((x) => x !== undefined).map((it) => {
     if (!it) return el('hr');
-    const b = el('button', { class: 'mitem' + (it.danger ? ' danger' : ''), type: 'button' }, it.icon ? icon(it.icon) : null, el('span', {}, it.label));
-    b.addEventListener('click', () => { closePop(); it.action(); });
+    const text = it.sub ? el('span', { class: 'mtext' }, el('span', {}, it.label), el('small', {}, it.sub)) : el('span', {}, it.label);
+    const b = el('button', { class: 'mitem' + (it.danger ? ' danger' : '') + (it.on ? ' on' : ''), type: 'button' }, it.icon ? icon(it.icon) : null, text);
+    b.addEventListener('click', () => { closePop(); (it.action || it.onclick)(); });
     return b;
   })));
   document.body.append(p);

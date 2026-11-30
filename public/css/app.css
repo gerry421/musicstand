@@ -381,3 +381,5 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
   .rbtn.turn { min-height: 72px; }
   .rbtn .lbl { display: none; }
 }
+.mtext { display: flex; flex-direction: column; gap: 1px; }
+.mtext small { font-size: 13px; color: var(--muted); }

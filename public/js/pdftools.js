@@ -1,7 +1,7 @@
 // PDF building and editing (pdf-lib): scans → PDF, add/rotate/delete pages,
 // and exporting a PDF with annotations burned in.
 import * as store from './store.js';
-import { stampCanvas, shapeCommands } from './ink.js';
+import { stampCanvas, shapeCommands, SHAPE_BY_K } from './ink.js';
 import { svgToCanvas } from './score.js';
 
 let libP = null;
@@ -70,7 +70,9 @@ function pageSizes(pdf) {
   });
 }
 
-async function saveSrc(doc, pdf) {
+async function saveSrc(doc, pdf, { keepBackup = false } = {}) {
+  // any other page edit means "restore original pages" can no longer line up
+  if (!keepBackup) await dropCleanupBackup(doc);
   const bytes = await pdf.save();
   await store.putBlob(doc.id + ':src', new Blob([bytes], { type: 'application/pdf' }));
   doc.pages = pageSizes(pdf);
@@ -328,4 +330,84 @@ export async function exportProgram(prog, docsById) {
   }
   if (!out.getPageCount()) throw new Error('This program has no pages yet');
   return new Blob([await out.save()], { type: 'application/pdf' });
+}
+
+// ---------- cleaned-up pages ----------
+// Rotate markings on page i about the page centre, the same way a straightened
+// page image was turned (deg as passed to enhance.rotateBy). Box shapes, stamps
+// and text keep their size and orientation and just move with the music.
+function turnMarks(ann, doc, angles) {
+  rewriteAnn(ann, (it) => {
+    const deg = angles[it.pg];
+    if (!deg) return it;
+    const a = doc.pages[it.pg].h / doc.pages[it.pg].w;
+    const t = (-deg * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+    const rot = (x, y) => { const dx = x - 0.5, dy = y - a / 2; return [+(0.5 + dx * c - dy * s).toFixed(4), +(a / 2 + dx * s + dy * c).toFixed(4)]; };
+    if (it.pts) {
+      const pts = it.pts.slice();
+      for (let k = 0; k < pts.length; k += 3) [pts[k], pts[k + 1]] = rot(pts[k], pts[k + 1]);
+      return { ...it, pts };
+    }
+    if (it.t === 'shape') {
+      if (!SHAPE_BY_K[it.k]?.box) { const [x1, y1] = rot(it.x1, it.y1), [x2, y2] = rot(it.x2, it.y2); return { ...it, x1, y1, x2, y2 }; }
+      const [cx, cy] = rot((it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2), hx = (it.x2 - it.x1) / 2, hy = (it.y2 - it.y1) / 2;
+      return { ...it, x1: cx - hx, y1: cy - hy, x2: cx + hx, y2: cy + hy };
+    }
+    const [x, y] = rot(it.x, it.y);
+    return { ...it, x, y };
+  });
+}
+
+async function dropCleanupBackup(doc) {
+  if (await store.kvGet('clean:' + doc.id)) {
+    await store.kvSet('clean:' + doc.id, null);
+    await store.deleteBlob(doc.id + ':orig');
+  }
+}
+
+export async function cleanupInfo(doc) { return store.kvGet('clean:' + doc.id); }
+
+// results: [{i, blob, angle}] — replace those pages with the cleaned images (same
+// page size), turning their markings to match. The first clean-up keeps a copy
+// of the original file on this device so it can be put back.
+export async function replacePageImages(doc, results) {
+  const pdf = await loadSrc(doc);
+  let info = await store.kvGet('clean:' + doc.id);
+  if (!info) {
+    await store.putBlob(doc.id + ':orig', await store.getBlob(doc.id + ':src'));
+    info = { angles: {}, pageCount: doc.pageCount, at: Date.now() };
+  }
+  const angles = {};
+  for (const r of results) {
+    const { w, h } = doc.pages[r.i];
+    const img = await embedImage(pdf, r.blob);
+    pdf.removePage(r.i);
+    const page = pdf.insertPage(r.i, [w, h]);
+    page.drawImage(img, { x: 0, y: 0, width: w, height: h });
+    if (r.angle) { angles[r.i] = r.angle; info.angles[r.i] = (info.angles[r.i] || 0) + r.angle; }
+  }
+  await saveSrc(doc, pdf, { keepBackup: true });
+  await store.kvSet('clean:' + doc.id, info);
+  if (Object.keys(angles).length) {
+    const ann = await store.getAnn(doc.id);
+    turnMarks(ann, doc, angles);
+    await store.putAnn(ann);
+  }
+}
+
+export async function restoreOriginalPages(doc) {
+  const info = await store.kvGet('clean:' + doc.id);
+  const orig = await store.getBlob(doc.id + ':orig');
+  if (!info || !orig) throw new Error('The original pages aren’t kept on this device');
+  const { PDFDocument } = await PDFLib();
+  const pdf = await PDFDocument.load(new Uint8Array(await orig.arrayBuffer()), { ignoreEncryption: true });
+  await saveSrc(doc, pdf, { keepBackup: true });
+  const back = {};
+  for (const [i, a] of Object.entries(info.angles)) back[i] = -a;
+  if (Object.keys(back).length) {
+    const ann = await store.getAnn(doc.id);
+    turnMarks(ann, doc, back);
+    await store.putAnn(ann);
+  }
+  await dropCleanupBackup(doc);
 }
