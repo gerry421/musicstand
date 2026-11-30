@@ -1,0 +1,12 @@
+# Copy to docker-compose.override.yml next to docker-compose.yml on the server to
+# turn on Play Along (PlayAlong running in Docker on the same machine).
+services:
+  musicstand:
+    environment:
+      - PLAYALONG_URL=http://playalong:8000                    # inside Docker
+      - PLAYALONG_PUBLIC=https://playalong.mistergmusic.com    # what people open
+    networks: [default, playalong]
+networks:
+  playalong:
+    external: true
+    name: playalong_default

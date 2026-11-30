@@ -16,7 +16,7 @@ import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, 
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.9.0';
+export const VERSION = '1.10.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -149,8 +149,17 @@ async function finishGoogle(ret) {
 }
 
 // ---------------- app ----------------
+// What the MusicStand server offers (e.g. Play Along); asked once per sign-in.
+let serverFeatures = {};
+async function loadServerFeatures(s) {
+  serverFeatures = {};
+  if (s.mode !== 'server') return;
+  try { serverFeatures = await api('/api/status', { server: s.server, session: null, timeout: 8000 }); } catch {}
+}
+
 async function startApp(s) {
   session = s;
+  loadServerFeatures(s);
   await store.openStore(profileKey(s));
   initSync({
     status: (state, msg) => setSyncState({ state, msg }),
@@ -643,6 +652,33 @@ async function restorePages(doc, v) {
   if (ok) editPdf(doc, v, 'Putting back the original pages…', async () => restoreOriginalPages(await store.getDoc(doc.id)));
 }
 
+// ---- Play Along (server accounts): PlayAlong reads the notes and plays them ----
+const playItem = (doc) => (session.mode === 'server' && serverFeatures.playalong
+  ? { label: 'Play Along', icon: 'play', action: () => playAlong(doc) } : undefined);
+
+async function playAlong(doc) {
+  // open the new tab right away, while it still counts as the tap (or it's blocked)
+  const w = window.open('', '_blank');
+  if (w) { try { w.document.title = 'PlayAlong'; w.document.body.innerHTML = '<p style="font:20px system-ui;padding:40px">Sending the music to PlayAlong…</p>'; } catch {} }
+  const b = busy('Sending to PlayAlong…');
+  try {
+    await flushViewer();
+    const d = await store.getDoc(doc.id);
+    if ((d.uploadedRev || 0) < (d.rev || 1)) { b.set('Uploading the piece first…'); await syncNow(); }
+    b.set('Sending to PlayAlong…');
+    const r = await api(`/api/docs/${doc.id}/playalong`, { method: 'POST', timeout: 200000 });
+    b.done();
+    if (w && !w.closed) w.location.href = r.url;
+    else await modal({ title: 'Play Along', body: el('p', {}, r.reused ? 'This piece is ready in PlayAlong.' : 'PlayAlong is reading the music now. It takes a minute or two the first time.'),
+      buttons: [{ label: 'Close', class: 'secondary' }, { label: 'Open PlayAlong', class: 'primary', action: () => { window.open(r.url, '_blank'); } }] });
+    if (!r.reused) toast('PlayAlong is reading the music. The first time takes a minute or two.', 4000);
+  } catch (e) {
+    b.done();
+    if (w && !w.closed) w.close();
+    toast(e.message || 'Couldn’t reach PlayAlong', 5000);
+  }
+}
+
 async function cleanupItems(doc, v, pg) {
   if (doc.kind !== 'pdf') return [];
   const info = await cleanupInfo(doc);
@@ -660,6 +696,7 @@ async function rowMenu(doc, anchor) {
     { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
     { label: 'Add to a program…', icon: 'listPlus', action: async () => { if (await addToProgram(doc)) syncSoon(800); } },
     doc.kind === 'pdf' ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, null, anchor) } : undefined,
+    playItem(doc),
     ...clean,
     shareItem(() => sharePiece(doc)),
     { label: 'Export PDF with markings', icon: 'share', action: () => exportMarked(doc, true) },
@@ -675,6 +712,7 @@ async function pieceMenu(doc, anchor, v) {
   const isPdf = doc.kind === 'pdf';
   const clean = await cleanupItems(doc, v, pg);
   popMenu(anchor, [
+    playItem(doc),
     { label: `Add page ${pg + 1} to a program…`, icon: 'listPlus', action: async () => { await v.save(); if (await addToProgram(doc, { from: pg, to: pg })) syncSoon(800); } },
     { label: 'Add pages to a program…', icon: 'listMusic', action: async () => {
       await v.save();

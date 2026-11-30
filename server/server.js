@@ -21,6 +21,10 @@ const DATA = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const PUBLIC = path.resolve(process.env.PUBLIC_DIR || path.join(__dirname, '..', 'public'));
 const MAX_UPLOAD = +(process.env.MAX_UPLOAD_MB || 300) * 1024 * 1024;
 const SESSION_DAYS = +(process.env.SESSION_DAYS || 365);
+// Play Along: a PlayAlong server (reads the notes and plays them) this server can
+// hand pieces to, e.g. http://playalong:8000 on the same Docker network. Unset = off.
+const PLAYALONG_URL = (process.env.PLAYALONG_URL || '').replace(/\/$/, '');
+const PLAYALONG_PUBLIC = (process.env.PLAYALONG_PUBLIC || PLAYALONG_URL).replace(/\/$/, '');
 
 fs.mkdirSync(path.join(DATA, 'u'), { recursive: true });
 
@@ -189,7 +193,7 @@ async function handleApi(req, res, url) {
 
   if (parts[0] === 'status' && M === 'GET') {
     const users = await readJSON(USERS, []);
-    return send(res, 200, { ok: true, hasUsers: users.length > 0, version: '1.0.0' });
+    return send(res, 200, { ok: true, hasUsers: users.length > 0, version: '1.1.0', playalong: !!PLAYALONG_URL });
   }
 
   if ((parts[0] === 'login' || parts[0] === 'setup') && M === 'POST') {
@@ -315,6 +319,45 @@ async function handleApi(req, res, url) {
     if (!validId(id)) return err(res, 400, 'Bad id');
     const dir = docDir(me, id);
     const what = parts[2];
+    // Play Along: send this person's own piece to PlayAlong to be read and played
+    if (what === 'playalong' && M === 'POST') {
+      if (!PLAYALONG_URL) return err(res, 404, 'Play Along isn’t set up on this server');
+      const meta = await readJSON(path.join(dir, 'meta.json'), null);
+      if (!meta || meta.deleted) return err(res, 404, 'Upload the piece first');
+      const cacheFile = path.join(dir, 'playalong.json');
+      const urlFor = (sid) => `${PLAYALONG_PUBLIC}/#/score/${sid}`;
+      const cache = await readJSON(cacheFile, null);
+      if (cache && cache.rev === (meta.rev || 1)) {
+        // already sent: reuse it if PlayAlong still has it and didn't fail
+        try {
+          const r = await fetch(`${PLAYALONG_URL}/api/scores/${cache.sid}/status`, { signal: AbortSignal.timeout(10000) });
+          if (r.ok) { const st = await r.json(); if (st.status !== 'error') return send(res, 200, { sid: cache.sid, url: urlFor(cache.sid), reused: true }); }
+        } catch { /* fall through and send again */ }
+      }
+      const ext = { pdf: 'pdf', musicxml: 'musicxml', mxl: 'mxl', midi: 'mid' };
+      const files = [];
+      if (meta.kind === 'images') {
+        for (let i = 0; i < (meta.pageCount || 0); i++) {
+          const f = path.join(dir, 'blob-p' + i);
+          if (fs.existsSync(f)) files.push({ data: await fsp.readFile(f), name: `page${i + 1}.jpg`, type: 'image/jpeg' });
+        }
+      } else {
+        const f = path.join(dir, 'blob-src');
+        if (fs.existsSync(f)) files.push({ data: await fsp.readFile(f), name: `${(meta.title || 'music').replace(/[^\w .-]+/g, '_').slice(0, 60)}.${ext[meta.srcType] || 'pdf'}`, type: 'application/octet-stream' });
+      }
+      if (!files.length) return err(res, 409, 'This piece hasn’t finished uploading yet. Try again in a moment.');
+      const fd = new FormData();
+      for (const f of files) fd.append('files', new Blob([f.data], { type: f.type }), f.name);
+      fd.append('title', meta.title || 'Music');
+      fd.append('engine', 'auto');
+      let r;
+      try { r = await fetch(`${PLAYALONG_URL}/api/scores`, { method: 'POST', body: fd, signal: AbortSignal.timeout(180000) }); }
+      catch { return err(res, 502, 'PlayAlong isn’t reachable right now'); }
+      if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} return err(res, 502, 'PlayAlong: ' + m); }
+      const { id: sid } = await r.json();
+      await writeJSON(cacheFile, { sid, rev: meta.rev || 1, at: Date.now() });
+      return send(res, 200, { sid, url: urlFor(sid), reused: false });
+    }
     if (what === 'meta') {
       if (M === 'GET') {
         const m = await readJSON(path.join(dir, 'meta.json'), null);
