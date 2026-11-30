@@ -320,6 +320,18 @@ async function handleApi(req, res, url) {
     const dir = docDir(me, id);
     const what = parts[2];
     // Play Along: send this person's own piece to PlayAlong to be read and played
+    // ...and how PlayAlong is getting on with reading it
+    if (what === 'playalong' && M === 'GET') {
+      if (!PLAYALONG_URL) return err(res, 404, 'Play Along isn’t set up on this server');
+      const cache = await readJSON(path.join(dir, 'playalong.json'), null);
+      if (!cache) return err(res, 404, 'Not sent to PlayAlong yet');
+      try {
+        const r = await fetch(`${PLAYALONG_URL}/api/scores/${cache.sid}/status`, { signal: AbortSignal.timeout(10000) });
+        if (!r.ok) return err(res, 502, 'PlayAlong no longer has this piece. Tap Play Along again.');
+        const st = await r.json();
+        return send(res, 200, { sid: cache.sid, url: `${PLAYALONG_PUBLIC}/#/score/${cache.sid}`, status: st.status, progress: st.progress || 0, message: st.message || st.error || '' });
+      } catch { return err(res, 502, 'PlayAlong isn’t reachable right now'); }
+    }
     if (what === 'playalong' && M === 'POST') {
       if (!PLAYALONG_URL) return err(res, 404, 'Play Along isn’t set up on this server');
       const meta = await readJSON(path.join(dir, 'meta.json'), null);

@@ -79,7 +79,7 @@ export class Viewer {
   async loadDocState() {
     for (const d of this.docsInUse()) {
       if (!this.anns.has(d.id)) this.anns.set(d.id, await store.getAnn(d.id));
-      if (!this.crops.has(d.id)) this.crops.set(d.id, (await store.kvGet('crop:' + d.id)) || []);
+      if (!this.crops.has(d.id)) this.crops.set(d.id, (await store.kvGet('crop2:' + d.id)) || []);
     }
     this.byPage = null;
   }
@@ -97,10 +97,15 @@ export class Viewer {
     window.__msViewer = this; // handy for debugging from the console
   }
 
+  // Measure the margins of any piece that needs it (once per piece; kept on the
+  // device). Called whenever trimming is on, whichever switch turned it on.
   cropsNeeded() {
     if (!settings().trim) return;
-    const need = this.docsInUse().filter((d) => d.kind === 'pdf' && !(this.crops.get(d.id) || []).length);
-    if (need.length) this.computeCrops(need);
+    this.cropping = this.cropping || new Set();
+    const need = this.docsInUse().filter((d) => d.kind === 'pdf' && !(this.crops.get(d.id) || []).length && !this.cropping.has(d.id));
+    if (!need.length) return;
+    need.forEach((d) => this.cropping.add(d.id));
+    this.computeCrops(need).finally(() => need.forEach((d) => this.cropping.delete(d.id)));
   }
 
   // ---------------- DOM ----------------
@@ -458,6 +463,7 @@ export class Viewer {
 
   layout() {
     if (!this.stage.isConnected) return;
+    this.cropsNeeded();
     const W = this.stage.clientWidth, H = this.stage.clientHeight;
     if (!W || !H) return;
     const pad = 4, gap = 6;
@@ -592,7 +598,7 @@ export class Viewer {
       const crops = await this.cropsFor(d);
       if (!crops) return;
       this.crops.set(d.id, crops);
-      await store.kvSet('crop:' + d.id, crops);
+      await store.kvSet('crop2:' + d.id, crops);
       if (settings().trim) this.layout();
     }
   }
@@ -615,6 +621,23 @@ export class Viewer {
           if (d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11 < 170) { rows[y]++; cols[x]++; }
         }
         const minRow = Math.max(1, cw * 0.004), minCol = Math.max(1, ch * 0.004);
+        // A short line of small print sitting apart at the very bottom (copyright,
+        // page number), or a lone page number at the top, isn't music: leave it out
+        // so the margins can really shrink.
+        const gapMin = Math.round(ch * 0.03), inkTotal = rows.reduce((a, v) => a + v, 0) || 1;
+        const bands = [];
+        for (let y = 0, start = -1, empty = 0; y <= ch; y++) {
+          const on = y < ch && rows[y] >= minRow;
+          if (on) { if (start < 0) start = y; empty = 0; }
+          else if (start >= 0 && (++empty >= gapMin || y === ch)) { bands.push([start, y - empty]); start = -1; empty = 0; }
+        }
+        const inkOf = ([a, z]) => { let n = 0; for (let y = a; y <= z; y++) n += rows[y]; return n / inkTotal; };
+        while (bands.length > 1 && bands[bands.length - 1][1] - bands[bands.length - 1][0] < ch * 0.04 && inkOf(bands[bands.length - 1]) < 0.015) {
+          const [a, z] = bands.pop(); for (let y = a; y <= z; y++) rows[y] = 0;
+        }
+        while (bands.length > 1 && bands[0][1] - bands[0][0] < ch * 0.025 && inkOf(bands[0]) < 0.004) {
+          const [a, z] = bands.shift(); for (let y = a; y <= z; y++) rows[y] = 0;
+        }
         let t = rows.findIndex((v) => v >= minRow), b = ch - 1 - [...rows].reverse().findIndex((v) => v >= minRow);
         let l = cols.findIndex((v) => v >= minCol), r = cw - 1 - [...cols].reverse().findIndex((v) => v >= minCol);
         if (t < 0 || l < 0 || b <= t || r <= l) { crops.push({ l: 0, t: 0, r: 1, b: 1 }); continue; }

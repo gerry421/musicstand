@@ -16,7 +16,7 @@ import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, 
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.10.0';
+export const VERSION = '1.10.1';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -657,26 +657,53 @@ const playItem = (doc) => (session.mode === 'server' && serverFeatures.playalong
   ? { label: 'Play Along', icon: 'play', action: () => playAlong(doc) } : undefined);
 
 async function playAlong(doc) {
-  // open the new tab right away, while it still counts as the tap (or it's blocked)
+  // Open the new tab right away, while it still counts as the tap (or it's
+  // blocked). It shows progress and moves to the music once PlayAlong has read it:
+  // opening PlayAlong before then only gets "not ready yet".
   const w = window.open('', '_blank');
-  if (w) { try { w.document.title = 'PlayAlong'; w.document.body.innerHTML = '<p style="font:20px system-ui;padding:40px">Sending the music to PlayAlong…</p>'; } catch {} }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const say = (html) => {
+    if (!w || w.closed) return;
+    try { w.document.title = 'PlayAlong'; w.document.body.innerHTML = `<div style="font:22px/1.5 system-ui,sans-serif;padding:48px;max-width:640px">${html}</div>`; } catch {}
+  };
+  const openWhenTapped = (url) => modal({ title: 'Play Along', body: el('p', {}, `“${doc.title}” is ready in PlayAlong.`),
+    buttons: [{ label: 'Close', class: 'secondary' }, { label: 'Open PlayAlong', class: 'primary', action: () => { window.open(url, '_blank'); } }] });
+  say('Sending the music to PlayAlong…');
   const b = busy('Sending to PlayAlong…');
   try {
     await flushViewer();
     const d = await store.getDoc(doc.id);
     if ((d.uploadedRev || 0) < (d.rev || 1)) { b.set('Uploading the piece first…'); await syncNow(); }
     b.set('Sending to PlayAlong…');
-    const r = await api(`/api/docs/${doc.id}/playalong`, { method: 'POST', timeout: 200000 });
-    b.done();
-    if (w && !w.closed) w.location.href = r.url;
-    else await modal({ title: 'Play Along', body: el('p', {}, r.reused ? 'This piece is ready in PlayAlong.' : 'PlayAlong is reading the music now. It takes a minute or two the first time.'),
-      buttons: [{ label: 'Close', class: 'secondary' }, { label: 'Open PlayAlong', class: 'primary', action: () => { window.open(r.url, '_blank'); } }] });
-    if (!r.reused) toast('PlayAlong is reading the music. The first time takes a minute or two.', 4000);
+    await api(`/api/docs/${doc.id}/playalong`, { method: 'POST', timeout: 200000 });
   } catch (e) {
     b.done();
     if (w && !w.closed) w.close();
     toast(e.message || 'Couldn’t reach PlayAlong', 5000);
+    return;
   }
+  b.done();
+  // wait for the reading without holding up MusicStand
+  let told = false;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 10 * 60e3) {
+    let st = null;
+    try { st = await api(`/api/docs/${doc.id}/playalong`, { timeout: 20000 }); } catch {}
+    if (st && st.status === 'ready') {
+      if (w && !w.closed) w.location.href = st.url; else await openWhenTapped(st.url);
+      return;
+    }
+    if (st && st.status === 'error') {
+      say(`PlayAlong couldn’t read “${esc(doc.title)}”.<br><small>${esc(st.message)}</small>`);
+      toast('PlayAlong couldn’t read this music' + (st.message ? ': ' + st.message : ''), 6000);
+      return;
+    }
+    if (!told) { toast('PlayAlong is reading the music. The PlayAlong tab opens it by itself when it’s ready.', 4500); told = true; }
+    const pct = st ? Math.round((st.progress || 0) * 100) : 0;
+    say(`PlayAlong is reading “${esc(doc.title)}”… ${pct}%<br><small style="color:#666">The first time takes a minute or two (longer for a whole book). This page opens the music by itself when it’s ready.</small>`);
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  say('PlayAlong is still reading. Open PlayAlong later: the piece will be in its list.');
 }
 
 async function cleanupItems(doc, v, pg) {
