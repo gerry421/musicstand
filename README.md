@@ -65,14 +65,19 @@ The sign-in screen offers three choices:
 Google only lets registered web apps use Drive. This is free and takes about 10 minutes:
 1. Go to https://console.cloud.google.com, create a project (e.g. "MusicStand") and
    enable the **Google Drive API** for it.
-2. **Google Auth Platform › Branding:** app name "MusicStand", your email.
-   **Audience:** External, then **Publish app**. The only permission used is
-   `drive.file`, which Google treats as non-sensitive, so there's no review process.
+2. **Google Auth Platform › Branding:** app name "MusicStand", your email, home page
+   (the app's address) and privacy policy (`privacy.html` in this app). Don't upload a
+   logo, because a logo triggers Google's review.
    **Data access:** add the scope `.../auth/drive.file`.
+   **Audience:** External, then **Publish app**. `drive.file` is non-sensitive, so
+   there's no review process.
 3. **Clients › Create client › Web application**:
    - Authorised JavaScript origins: `https://gerry421.github.io`
    - Authorised redirect URIs: `https://gerry421.github.io/musicstand/`
 4. Put the client ID into `public/js/config.js` (`GOOGLE_CLIENT_ID`) and push.
+
+(This copy is registered in the Google Cloud project "My First Project"
+(serious-physics-471517-h1) on gerry.gianutsos@gmail.com, client "MusicStand web app".)
 
 Anyone else can use this same copy with their own Google account. Someone hosting their
 own copy repeats these steps with their own address.
