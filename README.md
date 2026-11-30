@@ -84,15 +84,20 @@ own copy repeats these steps with their own address.
 
 ## Use it right away: GitHub Pages
 
-**https://gerry421.github.io/musicstand/**
+**https://www.flippinlost.com** (GitHub Pages with a custom domain; the old
+gerry421.github.io/musicstand address forwards there)
 
 Every push to `main` publishes the `public/` folder there
 (`.github/workflows/pages.yml`). Pages only serves files, so this copy:
 - works fully on its own. Tap **Use on this device** and your music and markings are
   stored in that browser, offline included;
 - can also sign in to your own MusicStand server for accounts and sync. Enter the
-  server's address under "Server address". The server must allow the Pages site:
-  `ALLOW_ORIGIN=https://gerry421.github.io` (already set in `docker-compose.yml`).
+  server's address under "Server address". The server must allow the app's address:
+  `ALLOW_ORIGIN=https://www.flippinlost.com,https://flippinlost.com` (comma-separated;
+  already set in `docker-compose.yml`).
+
+The family server runs at **https://sync.flippinlost.com** on g-serv (for accounts that
+can't use Google sign-in, such as school Google accounts).
 
 ## Run the server on the droplet (g-serv)
 
@@ -106,12 +111,15 @@ cd /var/www/musicstand
 mkdir -p data
 docker compose up -d --build                          # listens on 127.0.0.1:8090
 
-cp deploy/nginx-musicstand.conf /etc/nginx/sites-available/musicstand
-# edit server_name, then:
-ln -s /etc/nginx/sites-available/musicstand /etc/nginx/sites-enabled/
-nginx -t && systemctl reload nginx
-certbot --nginx -d music.mistergmusic.com
+# g-serv uses Apache:
+cp deploy/apache-musicstand.conf /etc/apache2/sites-available/musicstand.conf
+a2ensite musicstand && systemctl reload apache2
+certbot --apache -d sync.flippinlost.com
+
+# (or with nginx: deploy/nginx-musicstand.conf, then certbot --nginx -d <name>)
 ```
+
+To update the server later: `cd /var/www/musicstand && git pull && docker compose up -d --build`.
 
 Without Docker: install Node 18 or newer, then use `deploy/musicstand.service`. The
 server uses only Node's built-in modules, so there's no `npm install` on the server.
