@@ -176,7 +176,7 @@ export function strengthButton(value, onPick, disabled) {
   return b;
 }
 export function straightenButton(on, onToggle) {
-  return railBtn('straighten', on ? 'Straighten: On' : 'Straighten: Off', onToggle, { class: on ? 'on' : '' });
+  return railBtn('straighten', on ? 'Straighten: On' : 'Straighten: Off', onToggle, { class: 'long-label' + (on ? ' on' : '') });
 }
 
 function rotateCanvas(c, deg) {

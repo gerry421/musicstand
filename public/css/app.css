@@ -615,3 +615,5 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
   background: var(--surface); color: var(--text); border: 2px solid var(--accent); border-radius: 14px; box-shadow: var(--shadow); transform: rotate(-2deg); font-weight: 600; }
 .drag-ghost .thumb { width: 44px !important; height: 58px !important; aspect-ratio: auto !important; }
 .drag-ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a long word on a rail button gets slightly smaller lettering rather than being cut off */
+.rbtn.long-label .lbl { font-size: 10px; letter-spacing: -.01em; }

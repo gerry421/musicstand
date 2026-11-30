@@ -69,7 +69,7 @@ export async function renderLibrary(root, h) {
   function rail() {
     // (filter: buttons that don't apply here are null, and the DOM would print "null")
     left.replaceChildren(...[
-      railBtn('library', 'Music', () => { view = 'music'; setLibraryView(view); rail(); draw(); }, { class: view === 'music' ? 'active' : '' }),
+      railBtn('library', 'Library', () => { view = 'music'; setLibraryView(view); rail(); draw(); }, { class: view === 'music' ? 'active' : '' }),
       railBtn('listMusic', 'Programs', () => { view = 'programs'; setLibraryView(view); rail(); draw(); }, { class: view === 'programs' ? 'active' : '' }),
       el('div', { class: 'rail-gap' }),
       ...(view === 'music' ? [

@@ -212,52 +212,52 @@ function despeckle(G, W, H, maxArea, wiped) {
 // Whiten shadows and bits of table left along the page edges: anything not
 // white that is connected to the edge, within a narrow band around the border.
 function cleanBorder(G, W, H, wiped, R, Gc, B) {
-  // From the edges inwards: in the outer 3% anything goes; up to 8% in, white
-  // and grey shadow; up to 14% in, solid dark areas (a table, the copier lid).
-  // Ink lines (staff lines, notes) and coloured marks stop it.
+  // Two sweeps in from the edges:
+  //  1. table / copier lid: solid dark areas that touch the image edge directly,
+  //     up to 14% in. They must connect to the edge WITHOUT crossing white, so the
+  //     music (always inside a white margin) is never touched: bold titles, clefs
+  //     and braces near the edge stay solid.
+  //  2. margins and shadows: white and grey (never ink) up to 8% in.
   const m = Math.min(W, H);
   const band = Math.max(4, Math.round(m * 0.03)), deep = Math.max(8, Math.round(m * 0.08)), solidDeep = Math.round(m * 0.14);
   const r = Math.max(2, Math.round(W / 450));
   const avg = boxBlur(G, W, H, r);
   const depth = (x, y) => Math.min(x, y, W - 1 - x, H - 1 - y);
-  // light coloured pixels are highlighter: never wiped. (Dark ones may be a
-  // brown table; coloured pen lines are thin, so the ink rule keeps them.)
   const coloured = (q) => {
     if (G[q] < 150) return false;
     const a = R[q], b = Gc[q], c = B[q], mx = Math.max(a, b, c), ch = mx - Math.min(a, b, c);
     return ch > 24 && ch / (mx || 1) > 0.14;
   };
-  const seen = new Uint8Array(W * H);
-  const stack = [];
-  const push = (x, y) => {
-    const q = y * W + x;
-    if (seen[q]) return;
-    const dp = depth(x, y);
-    if (dp >= band || G[q] >= 235) {
-      if (coloured(q)) return;
-      const solid = avg[q] < 110 && G[q] < 160;
-      if (solid ? dp >= solidDeep : (dp >= deep || G[q] < 120)) return;
+  const sweep = (ok) => {
+    const seen = new Uint8Array(W * H);
+    const stack = [];
+    const push = (x, y) => { const q = y * W + x; if (!seen[q] && ok(q, depth(x, y))) { seen[q] = 1; stack.push(q); } };
+    for (let x = 0; x < W; x++) { push(x, 0); push(x, H - 1); }
+    for (let y = 0; y < H; y++) { push(0, y); push(W - 1, y); }
+    while (stack.length) {
+      const p = stack.pop();
+      if (G[p] < 235) { G[p] = 255; wiped[p] = 1; }
+      const x = p % W, y = (p / W) | 0;
+      if (x > 0) push(x - 1, y);
+      if (x < W - 1) push(x + 1, y);
+      if (y > 0) push(x, y - 1);
+      if (y < H - 1) push(x, y + 1);
     }
-    seen[q] = 1; stack.push(q);
   };
-  for (let x = 0; x < W; x++) { push(x, 0); push(x, H - 1); }
-  for (let y = 0; y < H; y++) { push(0, y); push(W - 1, y); }
-  while (stack.length) {
-    const p = stack.pop();
-    if (G[p] < 235) { G[p] = 255; wiped[p] = 1; }
-    const x = p % W, y = (p / W) | 0;
-    if (x > 0) push(x - 1, y);
-    if (x < W - 1) push(x + 1, y);
-    if (y > 0) push(x, y - 1);
-    if (y < H - 1) push(x, y + 1);
-  }
+  // 1. dark things joined to the edge (anything in the outer 3%, solid dark beyond)
+  sweep((q, dp) => G[q] < 235 && (dp < band || (!coloured(q) && dp < solidDeep && avg[q] < 110 && G[q] < 160)));
+  // 2. white margin and grey shadow, never ink. Shadows are smooth; the grey
+  // edge of a letter or note sits next to black, so it isn't smooth and stays.
+  // (In the outermost strip, light coloured streaks from a table or the scanner
+  // lid go too; further in, light colour is treated as highlighter and kept.)
+  sweep((q, dp) => dp < deep && (G[q] >= 235 || (G[q] >= 120 && (dp < band || (!coloured(q) && Math.abs(G[q] - avg[q]) < 22)))));
   // Long thin lines lying wholly in the border zone (paper edges, fold lines).
   // Anything reaching further in, and short marks like page numbers, stay.
   const lab = new Uint8Array(W * H);
   const comp = [];
   for (let y0 = 0; y0 < H; y0++) for (let x0 = 0; x0 < W; x0++) {
     const i0 = y0 * W + x0;
-    if (lab[i0] || G[i0] >= 160 || depth(x0, y0) >= deep) continue;
+    if (lab[i0] || G[i0] >= 215 || depth(x0, y0) >= deep) continue;
     comp.length = 0;
     let inside = true, minx = x0, maxx = x0, miny = y0, maxy = y0;
     const st = [i0]; lab[i0] = 1;
@@ -270,7 +270,7 @@ function cleanBorder(G, W, H, wiped, R, Gc, B) {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const q = ny * W + nx;
-        if (!lab[q] && G[q] < 160) { lab[q] = 1; st.push(q); }
+        if (!lab[q] && G[q] < 215) { lab[q] = 1; st.push(q); }
       }
     }
     const len = Math.max(maxx - minx, maxy - miny);

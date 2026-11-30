@@ -16,7 +16,7 @@ import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, 
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
 import { el, icon, toast, ask, modal, confirmBox, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.8.0';
+export const VERSION = '1.8.1';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
