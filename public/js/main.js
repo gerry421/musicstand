@@ -17,7 +17,7 @@ import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from '.
 import { initHelp, openHelp, runTopic, welcomeCard, welcomeHidden } from './help.js';
 import { el, icon, toast, ask, modal, confirmBox, choose, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.11.1';
+export const VERSION = '1.11.2';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -90,36 +90,78 @@ async function showLogin(message) {
     });
     return b;
   };
-  const peopleRow = people.length ? el('div', { class: 'people' }, el('div', { class: 'people-title' }, 'On this device'), ...people.map(personBtn)) : null;
+  const peopleRow = people.length ? el('div', { class: 'people' }, el('div', { class: 'people-title' }, 'Signed in on this device'), ...people.map(personBtn)) : null;
 
-  const googleBtn = hasDrive ? el('button', { class: 'mbtn primary big-choice', type: 'button' }, icon('drive'),
-    el('span', { class: 'choice-text' }, el('b', {}, 'Continue with Google Drive'), el('small', {}, 'Your music is kept in your own Google Drive and syncs between your devices'))) : null;
-  if (googleBtn) googleBtn.addEventListener('click', () => startGoogleSignIn());
+  // ---- the choices, as a plain ruled list ----
+  const option = (ic, title, desc, extra = null) => {
+    const b = el('button', { class: 'way', type: 'button' }, icon(ic),
+      el('span', { class: 'way-text' }, el('span', { class: 'way-title' }, title), el('span', { class: 'way-desc' }, desc)),
+      el('span', { class: 'way-go' }, icon('right')));
+    return extra ? el('div', { class: 'way-item' }, b, extra) : el('div', { class: 'way-item' }, b);
+  };
+  const googleOpt = hasDrive ? option('drive', 'Google Drive', 'Sign in with your own Google account. Your music is saved in your Drive and follows you to your other devices.') : null;
+  if (googleOpt) googleOpt.querySelector('.way').addEventListener('click', () => startGoogleSignIn());
 
-  const localBtn = el('button', { class: 'mbtn big-choice secondary-choice', type: 'button' }, icon('file'),
-    el('span', { class: 'choice-text' }, el('b', {}, 'Use on this device only'), el('small', {}, 'No account. Music stays in this browser')));
-  localBtn.addEventListener('click', () => enter({ local: true, user: { username: 'local', display: 'This device' } }));
-
-  const serverBox = el('details', { class: 'server-box' + (serverFirst ? ' main' : '') },
-    el('summary', {}, serverFirst ? 'Sign in' : 'Use a MusicStand server instead'),
+  const host = (() => { try { return new URL(server).host; } catch { return server; } })();
+  const serverPanel = el('div', { class: 'way-panel' },
     setup ? el('p', {}, 'This server has no accounts yet. The first one you create will be the administrator.') : null,
-    !serverFirst ? el('label', { class: 'field-label' }, 'Server address', srv) : null,
-    user, pass, msg,
+    el('label', { class: 'field-label' }, 'Name', user),
+    el('label', { class: 'field-label' }, 'Password', pass),
+    msg,
+    el('details', { class: 'srv-addr' }, el('summary', {}, 'Server: ', el('b', {}, host || 'not set'), ' (change)'), el('label', { class: 'field-label' }, 'Server address', srv)),
     el('div', { class: 'login-buttons' }, el('span'),
       Object.assign(el('button', { class: 'mbtn primary', type: 'button' }, setup ? 'Create account' : 'Sign in'), { onclick: submit })));
-  if (serverFirst || message || (!hasDrive && STATIC_HOST && server)) serverBox.open = true;
+  const serverOpt = option('user', serverFirst ? 'Sign in' : 'A MusicStand server',
+    'With a name and password from whoever runs the server, such as your family. Works with school Chromebooks.', serverPanel);
+  const openServer = (open) => {
+    serverOpt.classList.toggle('open', open);
+    if (open) setTimeout(() => (user.value ? pass : user).focus(), 50);
+  };
+  serverOpt.querySelector('.way').addEventListener('click', () => openServer(!serverOpt.classList.contains('open')));
+  if (serverFirst || message || (!hasDrive && STATIC_HOST && server)) serverOpt.classList.add('open');
+
+  const localOpt = option('file', 'Just this device', 'No account needed. Good for trying it out. Music stays in this browser.');
+  localOpt.querySelector('.way').addEventListener('click', () => enter({ local: true, user: { username: 'local', display: 'This device' } }));
+
+  const helpBtn = el('button', { class: 'login-help', type: 'button' }, icon('help'), el('span', { class: 'long' }, 'Which should I choose?'), el('span', { class: 'short' }, 'Help'));
+  helpBtn.addEventListener('click', () => loginHelp(host, hasDrive));
 
   app.replaceChildren(el('div', { class: 'login' },
     el('div', { class: 'login-card' },
-      el('img', { src: 'icons/icon-192.png', class: 'login-logo', alt: '' }),
-      el('h1', {}, 'MusicStand'),
-      message && !serverBox.open ? el('p', { class: 'login-msg' }, message) : null,
+      el('header', { class: 'login-head' },
+        el('div', { class: 'login-brand' },
+          el('img', { src: 'icons/icon-192.png', class: 'login-logo', alt: '' }),
+          el('h1', { 'data-asis': '' }, 'MusicStand')),
+        helpBtn),
+      el('div', { class: 'staff', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'), el('i'), el('i')),
+      el('p', { class: 'login-lede' }, 'Your sheet music on a stand: read it, mark it up, and turn the pages with a tap or a pedal.'),
+      message && !serverOpt.classList.contains('open') ? el('p', { class: 'login-msg' }, message) : null,
       peopleRow,
-      serverFirst ? serverBox : null,
-      googleBtn,
-      localBtn,
-      serverFirst ? null : serverBox,
-      el('a', { class: 'privacy-link', href: 'privacy.html' }, 'Privacy'))));
+      el('h2', { class: 'ways-title' }, people.length ? 'Or sign in another way' : 'Where should your music be kept?'),
+      el('div', { class: 'ways' }, serverFirst ? serverOpt : googleOpt, serverFirst ? googleOpt : serverOpt, localOpt),
+      el('p', { class: 'login-foot' }, 'You can switch later and bring your music along. ', el('a', { class: 'privacy-link', href: 'privacy.html' }, 'Privacy')))));
+}
+
+// "Which should I choose?" on the sign-in page
+function loginHelp(host, hasDrive) {
+  const part = (ic, title, ...paras) => el('section', { class: 'lhelp' }, el('h3', {}, icon(ic), ' ', title), ...paras.map((t) => el('p', {}, t)));
+  return modal({
+    title: 'Which should I choose?',
+    wide: true,
+    body: el('div', { class: 'lhelp-body' },
+      el('p', { class: 'hint' }, 'It’s the same MusicStand whichever you pick. The difference is where your music is kept, and so whether it follows you to other devices.'),
+      hasDrive ? part('drive', 'Google Drive',
+        'Best if you have your own Google (Gmail) account. Your music is saved in a MusicStand folder in your Google Drive, so it’s backed up and shows up on any device where you choose Google Drive again.',
+        'School and work Google accounts are often not allowed to do this. If Google says no, use a MusicStand server instead.') : null,
+      part('user', 'A MusicStand server',
+        `If someone runs a MusicStand server for you, such as your family, they give you a name and password. It works on any device, including school Chromebooks and iPads.${host ? ` The address is filled in already (${host}).` : ''}`,
+        'Don’t have a name and password? Ask whoever runs the server to add you.'),
+      part('file', 'Just this device',
+        'Nothing to sign up for, so it’s good for trying MusicStand out. The music stays in this browser on this device only: it isn’t backed up, and clearing the browser’s data erases it.'),
+      part('copy', 'Changing your mind later',
+        'Sign in the other way, then go to Settings, Copy Music Between Accounts. Music on “Just this device” is offered to you automatically the first time you sign in.')),
+    buttons: [{ label: 'Got it', class: 'primary' }],
+  });
 }
 
 async function enter(s) {
