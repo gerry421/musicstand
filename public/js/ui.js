@@ -244,3 +244,35 @@ export function closePop() {
   openPop = null;
 }
 
+
+// Every password box gets a big Show / Hide button, so you can check what you
+// typed. Done here once, for every password box the app ever shows.
+function addPeek(input) {
+  if (input.dataset.peek) return;
+  input.dataset.peek = '1';
+  const wrap = el('span', { class: 'pw-wrap' });
+  input.replaceWith(wrap);
+  const btn = el('button', { class: 'pw-peek', type: 'button', 'aria-label': 'Show password', 'aria-pressed': 'false' });
+  const paint = () => {
+    const shown = input.type === 'text';
+    btn.replaceChildren(icon(shown ? 'hide' : 'show'), el('span', { 'data-asis': '' }, shown ? 'Hide' : 'Show'));
+    btn.setAttribute('aria-label', shown ? 'Hide password' : 'Show password');
+    btn.setAttribute('aria-pressed', String(shown));
+  };
+  // keep the keyboard up and the cursor where it was
+  btn.addEventListener('pointerdown', (e) => e.preventDefault());
+  btn.addEventListener('click', () => {
+    const pos = input.selectionStart;
+    input.type = input.type === 'password' ? 'text' : 'password';
+    paint();
+    if (document.activeElement === input || pos != null) { input.focus(); try { input.setSelectionRange(pos, pos); } catch {} }
+  });
+  paint();
+  wrap.append(input, btn);
+}
+if (typeof document !== 'undefined') {
+  const scan = (root) => { if (root.querySelectorAll) root.querySelectorAll('input[type="password"]:not([data-peek])').forEach(addPeek); };
+  new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches?.('input[type="password"]')) addPeek(n); else scan(n); } })
+    .observe(document.documentElement, { childList: true, subtree: true });
+  scan(document);
+}
