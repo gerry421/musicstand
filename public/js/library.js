@@ -90,6 +90,7 @@ export async function renderLibrary(root, h) {
       }) : null,
       el('div', { class: 'spacer' }),
       h.isLocal ? null : railBtn('sync', 'Sync', () => h.onSync(), { id: 'syncBtn' }),
+      railBtn('help', 'Help', () => h.onHelp()),
       railBtn('settings', 'Settings', () => h.onSettings()),
     ].filter(Boolean));
     setSyncState(h.syncState);
@@ -311,6 +312,8 @@ export async function renderLibrary(root, h) {
     // folders whose parent vanished are shown at the top level
     if (!folder) for (const f of folders) if (f.parent && !folderIds.has(f.parent)) fs.push(f);
     const ds = docs.filter((d) => parentOf(d) === folder).sort(sorter);
+    const hello = !folder && h.welcome ? h.welcome() : null;
+    if (hello) list.append(hello);
     for (const f of fs) list.append(folderRow(f));
     for (const d of ds) list.append(pieceRow(d, false));
     if (!docs.length && !folders.length) {

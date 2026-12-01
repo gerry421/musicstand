@@ -233,7 +233,7 @@ export function popMenu(anchor, items, title) {
   p.style.top = Math.max(8, Math.min(window.innerHeight - pr.height - 8, ar.top + ar.height / 2 - pr.height / 2)) + 'px';
   if (ar.left > window.innerWidth / 2) p.style.right = (window.innerWidth - ar.left + 8) + 'px';
   else p.style.left = (ar.right + 8) + 'px';
-  const away = (e) => { if (!p.contains(e.target)) { e.stopPropagation(); closePop(); } };
+  const away = (e) => { if (!p.contains(e.target) && !e.target.closest?.('.demo-layer')) { e.stopPropagation(); closePop(); } };
   setTimeout(() => document.addEventListener('pointerdown', away, true), 0);
   openPop = { p, away };
 }

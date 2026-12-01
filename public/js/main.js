@@ -14,9 +14,10 @@ import { openSettings } from './account.js';
 import { applyTheme, applyDevice } from './settings.js';
 import { renderProgramEditor, newProgram, saveProgram, pickRange, addToProgram, deleteProgram } from './programs.js';
 import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from './drive.js';
+import { initHelp, openHelp, runTopic, welcomeCard, welcomeHidden } from './help.js';
 import { el, icon, toast, ask, modal, confirmBox, choose, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.10.2';
+export const VERSION = '1.11.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -189,6 +190,7 @@ function syncClicked() {
 }
 
 const settingsArgs = (refresh) => ({
+  onHelp: openHelp, onTour: () => runTopic('tour'),
   session, version: VERSION, onSignOut: signOut, onSwitch: switchPerson,
   onReconnect: () => startGoogleSignIn({ email: session.user.username, purpose: 'reconnect' }), refresh,
   people: Object.values(remembered()),
@@ -232,8 +234,60 @@ async function showLibrary() {
     },
     onSettings: () => openSettings(settingsArgs(showLibrary)),
     onSync: syncClicked,
+    onHelp: openHelp,
+    welcome: () => (welcomeHidden() ? null : welcomeCard()),
   });
 }
+
+// ---- Help & How-To: what the demonstrations need from the app ----
+const waitFor = async (sel, ms = 15000) => {
+  const t0 = Date.now();
+  while (!document.querySelector(sel) && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 100));
+  return document.querySelector(sel);
+};
+async function helpToLibrary() {
+  closePop();
+  if (viewer) { editingProgram = null; const v = viewer; await v.close(); }
+  else if (screen !== 'library' || !document.querySelector('.library')) await showLibrary();
+  await waitFor('.library');
+}
+// The practice piece (three short public-domain tunes) that the demonstrations
+// use; added to the library the first time it's needed.
+async function openPractice(page = 0) {
+  let added = false;
+  let doc = null;
+  const id = await store.kvGet('practiceDoc');
+  if (id) { doc = await store.getDoc(id); if (doc && doc.deleted) doc = null; }
+  if (!doc) {
+    const b = busy('Adding the practice piece…');
+    try {
+      const r = await fetch(new URL('../demo/practice.pdf', import.meta.url));
+      const file = new File([await r.blob()], 'Practice Piece.pdf', { type: 'application/pdf' });
+      const { docs } = await importFiles([file]);
+      doc = docs[0];
+      doc.title = 'Practice Piece'; doc.folder = null; doc.updated = Date.now();
+      await store.putDoc(doc);
+      await store.kvSet('practiceDoc', doc.id);
+      added = true;
+      syncSoon(1500);
+    } catch (e) { b.done(); toast('Couldn’t add the practice piece: ' + e.message); return null; }
+    b.done();
+  }
+  if (!(viewer && !viewer.program && viewer.curDoc()?.id === doc.id)) {
+    if (viewer) { editingProgram = null; viewer.hooks.onClose = () => {}; await viewer.close(); viewer = null; }
+    closePop();
+    await openPiece(doc);
+  }
+  await waitFor('.viewer .page canvas.pg-content');
+  if (viewer) { if (viewer.tool !== 'none') viewer.setTool('none'); viewer.goTo(page); }
+  return { added, doc };
+}
+initHelp({
+  toLibrary: helpToLibrary,
+  openPractice,
+  viewer: () => viewer,
+  features: () => ({ playalong: session?.mode === 'server' && !!serverFeatures.playalong, drive: session?.mode === 'drive' }),
+});
 
 function viewerHooks() {
   return {
@@ -793,6 +847,7 @@ async function pieceMenu(doc, anchor, v) {
     session.mode === 'server' ? { label: 'Send a copy to…', icon: 'send', action: () => sendCopyFlow(doc) } : undefined,
     null,
     { label: 'Settings', icon: 'settings', action: () => openSettings(settingsArgs(() => v.layout())) },
+    { label: 'Help & How-To', icon: 'help', action: openHelp },
   ], asIs(doc.title));
 }
 
@@ -807,6 +862,7 @@ function programPlayMenu(v, anchor) {
     null,
     { label: `Open “${doc.title}” on its own`, icon: 'file', action: async () => { const d = doc; await v.save(); editingProgram = null; viewer.hooks.onClose = () => {}; await viewer.close(); viewer = null; openPiece(d); } },
     { label: 'Settings', icon: 'settings', action: () => openSettings(settingsArgs(() => v.layout())) },
+    { label: 'Help & How-To', icon: 'help', action: openHelp },
   ], asIs(prog.name));
 }
 

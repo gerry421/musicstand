@@ -51,7 +51,7 @@ function learnKey(prompt) {
   });
 }
 
-export async function openSettings({ session, version, onSignOut, onSwitch, onReconnect, refresh, people = [], onCopied }) {
+export async function openSettings({ onHelp, onTour, session, version, onSignOut, onSwitch, onReconnect, refresh, people = [], onCopied }) {
   const s = settings();
   const body = el('div', { class: 'settings' });
   let leaving = false; // set when an action takes us away (sign out, switch…)
@@ -77,6 +77,18 @@ export async function openSettings({ session, version, onSignOut, onSwitch, onRe
   });
   const resetKeys = el('button', { class: 'mbtn secondary', type: 'button' }, 'Reset keys');
   resetKeys.addEventListener('click', () => { setSetting('keysNext', DEFAULTS.keysNext); setSetting('keysPrev', DEFAULTS.keysPrev); drawKeys(); });
+
+  // ---- help ----
+  if (onHelp) {
+    const go = (label, ic, fn, cls = '') => {
+      const b = el('button', { class: 'mbtn ' + cls, type: 'button' }, icon(ic), ' ' + label);
+      b.addEventListener('click', () => { b.closest('.modal-back')._close(); fn(); });
+      return b;
+    };
+    body.append(section('Help & How-To',
+      el('p', { class: 'hint' }, 'See how to do anything: MusicStand shows you on the real screen, out loud.'),
+      el('div', { class: 'btn-row' }, go('Help & How-To', 'help', onHelp, 'primary'), go('Watch the quick tour', 'play', onTour))));
+  }
 
   body.append(section('Turning pages',
     el('p', { class: 'hint' }, 'The edge buttons and a Bluetooth pedal always work. Choose what touching the music does:'),

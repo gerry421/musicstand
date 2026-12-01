@@ -225,7 +225,7 @@ export class Viewer {
     else p.style.left = (ar.right + 8) + 'px';
     this.pop = p;
     setTimeout(() => {
-      this.popAway = (e) => { if (!p.contains(e.target)) { e.stopPropagation(); this.closePopover(); } };
+      this.popAway = (e) => { if (!p.contains(e.target) && !e.target.closest?.('.demo-layer')) { e.stopPropagation(); this.closePopover(); } };
       document.addEventListener('pointerdown', this.popAway, true);
     }, 0);
     return p;
