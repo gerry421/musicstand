@@ -17,7 +17,7 @@ import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from '.
 import { initHelp, openHelp, runTopic, welcomeCard, welcomeHidden } from './help.js';
 import { el, icon, toast, ask, modal, confirmBox, choose, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.11.2';
+export const VERSION = '1.11.3';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;

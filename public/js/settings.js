@@ -15,7 +15,7 @@ export const DEFAULTS = {
   nightMode: false,        // inverted pages for dark stages
   turnStep: 'view',        // 'view' = by the number of pages showing, 'one' = always one page
   bigButtons: true,
-  theme: 'midnight',
+  theme: 'light-academia',
 };
 
 // Looks the app can wear. `colors` are just for the little preview in Settings.
@@ -50,6 +50,8 @@ export function settings() {
     try { cache = { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { cache = { ...DEFAULTS }; }
     // 1.5: pages per screen follows the screen shape unless chosen since
     if (!cache.v15) { cache.v15 = true; if (cache.perView === 1) cache.perView = 'auto'; localStorage.setItem(KEY, JSON.stringify(cache)); }
+    // 1.11: Light Academia is the default look; devices still on the old default (Midnight) move over once
+    if (!cache.themeV2) { cache.themeV2 = true; if (!cache.theme || cache.theme === 'midnight') cache.theme = 'light-academia'; localStorage.setItem(KEY, JSON.stringify(cache)); }
   }
   return cache;
 }

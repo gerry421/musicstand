@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en" data-theme="midnight">
+<html lang="en" data-theme="light-academia">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>MusicStand</title>
 <meta name="description" content="Sheet music reader with Apple Pencil markings, scanning and sync">
-<meta name="theme-color" content="#1c243a">
+<meta name="theme-color" content="#efe6d2">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -14,7 +14,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="css/app.css">
-<script>(function(){var d=document.documentElement,s={};try{s=JSON.parse(localStorage.getItem('musicstand.settings'))||{}}catch(e){}d.dataset.theme=s.theme||'midnight';var c=s.device==='computer'||(s.device!=='touch'&&matchMedia('(hover: hover) and (pointer: fine)').matches&&!matchMedia('(any-pointer: coarse)').matches);d.dataset.device=c?'computer':'touch'})()</script>
+<script>(function(){var d=document.documentElement,s={};try{s=JSON.parse(localStorage.getItem('musicstand.settings'))||{}}catch(e){}var t=s.theme;if(!s.themeV2&&(!t||t==='midnight'))t='light-academia';d.dataset.theme=t||'light-academia';var c=s.device==='computer'||(s.device!=='touch'&&matchMedia('(hover: hover) and (pointer: fine)').matches&&!matchMedia('(any-pointer: coarse)').matches);d.dataset.device=c?'computer':'touch'})()</script>
 <link rel="modulepreload" href="js/main.js">
 </head>
 <body>
