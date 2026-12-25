@@ -728,3 +728,10 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
 .lhelp p { margin: 0 0 6px; font-size: 16px; line-height: 1.5; }
 .login-help .short { display: none; }
 @media (max-width: 520px) { .login-help .long { display: none; } .login-help .short { display: inline; } .way-panel { padding-left: 6px; } }
+
+/* offer to read titles for pieces with scanner names */
+.name-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 4px 0 14px; padding: 14px 18px; border-radius: var(--r-panel, 18px);
+  border: 1px dashed var(--border-strong); background: var(--surface-2); }
+.name-offer p { flex: 1 1 280px; margin: 0; font-size: 16px; }
+.form-col { display: flex; flex-direction: column; gap: 12px; }
+.form-col .mbtn { display: inline-flex; align-items: center; gap: 6px; }

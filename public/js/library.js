@@ -9,6 +9,7 @@ const LS_SORT = 'musicstand.sort';
 
 export function currentFolder() { return localStorage.getItem(LS_FOLDER) || null; }
 export function setCurrentFolder(id) { if (id) localStorage.setItem(LS_FOLDER, id); else localStorage.removeItem(LS_FOLDER); }
+let namesOfferHidden = false; // "Not now" lasts until the app is opened again
 export function setLibraryView(v) { localStorage.setItem(LS_VIEW, v); }
 
 // Path of folders from the top down to `id`.
@@ -125,7 +126,7 @@ export async function renderLibrary(root, h) {
         thumbImg(d.id),
         el('span', { class: 'lib-text' },
           el('span', { class: 'lib-title' }, d.title),
-          el('span', { class: 'lib-sub' }, `${where}${d.pageCount} page${d.pageCount === 1 ? '' : 's'} · ${kind} · ${fmtDate(d.created)}`, notUp ? el('span', { class: 'pending' }, ' · not synced yet') : null))),
+          el('span', { class: 'lib-sub' }, `${d.composer ? d.composer + ' · ' : ''}${where}${d.pageCount} page${d.pageCount === 1 ? '' : 's'} · ${kind} · ${fmtDate(d.created)}`, notUp ? el('span', { class: 'pending' }, ' · not synced yet') : null))),
       el('button', { class: 'lib-more', type: 'button', 'aria-label': 'Options for ' + d.title }, icon('more')));
     row.querySelector('.lib-open').addEventListener('click', (e) => { if (dragJustEnded()) { e.preventDefault(); return; } h.onOpen(d); });
     row.querySelector('.lib-more').addEventListener('click', (e) => h.onRowMenu(d, e.currentTarget));
@@ -302,7 +303,7 @@ export async function renderLibrary(root, h) {
     }
     if (query) {
       const fs = folders.filter((f) => f.name.toLowerCase().includes(query)).sort(byName);
-      const ds = docs.filter((d) => d.title.toLowerCase().includes(query)).sort(sorter);
+      const ds = docs.filter((d) => d.title.toLowerCase().includes(query) || (d.composer || '').toLowerCase().includes(query)).sort(sorter);
       for (const f of fs) list.append(folderRow(f));
       for (const d of ds) list.append(pieceRow(d, true));
       if (!fs.length && !ds.length) list.append(el('div', { class: 'empty' }, el('p', {}, 'Nothing matches that search.')));
@@ -314,6 +315,19 @@ export async function renderLibrary(root, h) {
     const ds = docs.filter((d) => parentOf(d) === folder).sort(sorter);
     const hello = !folder && h.welcome ? h.welcome() : null;
     if (hello) list.append(hello);
+    // pieces here with scanner names ("EPSON001"): offer to read their titles
+    const unnamed = h.isGenericName && !namesOfferHidden ? ds.filter((d) => d.kind === 'pdf' && h.isGenericName(d.title)) : [];
+    if (unnamed.length) {
+      const go = el('button', { class: 'mbtn primary', type: 'button' }, icon('scanText'), ' Name them from the page');
+      const later = el('button', { class: 'mbtn secondary', type: 'button' }, 'Not now');
+      const bar = el('section', { class: 'name-offer' },
+        el('p', {}, unnamed.length === 1 ? `“${unnamed[0].title}” has a scanner’s name. MusicStand can read the title printed on its first page.`
+          : `${unnamed.length} pieces have scanner names like “${unnamed[0].title}”. MusicStand can read the titles printed on their first pages.`),
+        el('div', { class: 'welcome-btns' }, go, later));
+      go.addEventListener('click', () => h.onNameFromPages(unnamed));
+      later.addEventListener('click', () => { namesOfferHidden = true; bar.remove(); });
+      list.append(bar);
+    }
     for (const f of fs) list.append(folderRow(f));
     for (const d of ds) list.append(pieceRow(d, false));
     if (!docs.length && !folders.length) {

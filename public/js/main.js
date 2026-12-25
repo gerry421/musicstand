@@ -6,6 +6,7 @@ import { renderLibrary, setSyncState, currentFolder, setCurrentFolder, setLibrar
 import { Viewer } from './viewer.js';
 import { openScanner } from './scanner.js';
 import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } from './docs.js';
+import { readTitle, readTitleFromImage, nameFromPages, isGenericName } from './titles.js';
 import { pagesPdf, exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage, cleanupInfo, restoreOriginalPages } from './pdftools.js';
 import { openCleanup } from './cleanup.js';
 import { shareDialog, pieceFile, putSharedCopy, pickFromDrive, pickerAvailable, adoptDriveFile } from './driveshare.js';
@@ -17,7 +18,7 @@ import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from '.
 import { initHelp, openHelp, runTopic, welcomeCard, welcomeHidden } from './help.js';
 import { el, icon, toast, ask, modal, confirmBox, choose, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.11.3';
+export const VERSION = '1.12.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -278,6 +279,8 @@ async function showLibrary() {
     onSync: syncClicked,
     onHelp: openHelp,
     welcome: () => (welcomeHidden() ? null : welcomeCard()),
+    onNameFromPages: nameExisting,
+    isGenericName,
   });
 }
 
@@ -450,6 +453,7 @@ async function importFromDriveMusic(folder) {
         try { await adoptDriveFile(session, driveIds.get(f), d.id); } catch (e) { console.warn('adopt failed', e); }
       }
     }
+    try { await nameImported(added, b); } catch (e) { console.warn('naming failed', e); }
   } finally { b.done(); }
   if (errors.length) await modal({ title: added.length ? 'Some files weren’t added' : 'Nothing was added', body: el('ul', {}, errors.map((p) => el('li', {}, p))), buttons: [{ label: 'OK', class: 'primary' }] });
   if (added.length) toast(`Added ${added.length} piece${added.length > 1 ? 's' : ''}`);
@@ -463,6 +467,7 @@ async function importPicked(files, folder, earlier = []) {
   try {
     const { docs, errors } = await importFiles(files.filter((f) => detectType(f)), (m) => b.set(m));
     await placeInFolder(docs, folder);
+    try { await nameImported(docs, b); } catch (e) { console.warn('naming failed', e); }
     b.done();
     const problems = [...earlier, ...errors, ...unknown.map((f) => `${f.name}: not a supported file type`)];
     if (problems.length) await modal({ title: 'Some files could not be imported', body: el('ul', {}, problems.map((p) => el('li', {}, p))), buttons: [{ label: 'OK', class: 'primary' }] });
@@ -477,10 +482,15 @@ function scanFlow(folder = currentFolder()) {
   // must stay synchronous until the camera opens (iPad requires a direct tap)
   openScanner({ title: 'Scan new music' }).then(async (pages) => {
     if (!pages || !pages.length) return;
-    const title = (await ask('Name this piece', '', { placeholder: 'e.g. Meditation from Thaïs', okLabel: 'Save' })) || 'Scanned music';
+    let found = { title: '', composer: '' };
+    const rb = busy('Reading the title…');
+    try { found = await Promise.race([readTitleFromImage(pages[0].blob), new Promise((r) => setTimeout(() => r(found), 25000))]); } catch (e) { console.warn(e); }
+    rb.done();
+    const title = (await ask(found.title ? 'Name this piece (read from the page)' : 'Name this piece', found.title || '', { placeholder: 'e.g. Meditation from Thaïs', okLabel: 'Save' })) || 'Scanned music';
     const b = busy('Saving PDF…');
     try {
       const doc = await importImagePages(pages, title.trim() || 'Scanned music');
+      if (found.composer) { doc.composer = found.composer; await store.putDoc(doc); }
       await placeInFolder([doc], folder);
       b.done();
       syncSoon(500);
@@ -565,14 +575,60 @@ function folderMenu(f, anchor) {
 }
 
 // ---------------- piece actions ----------------
+// Name and composer, with a button that reads them off the first page.
 async function rename(doc, v) {
-  const t = await ask('Rename', doc.title, { okLabel: 'Rename' });
-  if (!t || !t.trim()) return;
-  doc.title = t.trim();
+  const title = el('input', { class: 'field', value: doc.title, placeholder: 'Title' });
+  const composer = el('input', { class: 'field', value: doc.composer || '', placeholder: 'Composer (optional)' });
+  const note = el('p', { class: 'hint', 'aria-live': 'polite' });
+  const read = el('button', { class: 'mbtn', type: 'button' }, icon('scanText'), ' Read from the first page');
+  read.addEventListener('click', async () => {
+    read.disabled = true; note.textContent = 'Reading the top of the first page…';
+    try {
+      const r = await readTitle(doc);
+      if (r.title) title.value = r.title;
+      if (r.composer) composer.value = r.composer;
+      note.textContent = r.title || r.composer ? 'Filled in from the page. Check it, then Save.' : 'Couldn’t find a title printed on the first page.';
+    } catch (e) { note.textContent = 'Couldn’t read the page: ' + e.message; }
+    read.disabled = false;
+  });
+  const ok = await modal({
+    title: 'Name and composer',
+    body: el('div', { class: 'form-col' },
+      el('label', { class: 'field-label' }, 'Title', title),
+      el('label', { class: 'field-label' }, 'Composer', composer),
+      doc.kind === 'pdf' ? el('div', {}, read) : null, note),
+    buttons: [{ label: 'Cancel', class: 'secondary' }, { label: 'Save', class: 'primary', value: true }],
+  });
+  if (!ok || !title.value.trim()) return;
+  doc.title = title.value.trim();
+  doc.composer = composer.value.trim();
   doc.updated = Date.now();
   await store.putDoc(doc);
   syncSoon(500);
   if (v) v.updateLabel(); else showLibrary();
+}
+
+// After importing: pieces with scanner names ("EPSON001") get the title printed
+// on their first page, and every piece gets its composer noted if it shows.
+async function nameImported(docs, b) {
+  const pdfs = docs.filter((d) => d.kind === 'pdf');
+  if (!pdfs.length) return [];
+  return nameFromPages(pdfs, {
+    onProgress: (i, n, d) => b && b.set(n > 1 ? `Reading titles… ${i} of ${n}` : 'Reading the title…'),
+    save: (d) => store.putDoc(d),
+  });
+}
+
+// For pieces already in the library with scanner names.
+async function nameExisting(docs) {
+  const b = busy('Reading titles…');
+  let changed = [];
+  try { changed = await nameImported(docs, b); } finally { b.done(); }
+  const named = changed.filter((d) => !isGenericName(d.title)).length;
+  const left = docs.length - named;
+  toast(named ? `Named ${named} piece${named > 1 ? 's' : ''} from the first page${left ? `. ${left} still need${left > 1 ? '' : 's'} a name: no title was found on the page.` : '.'}` : 'No titles could be read from those pages. Use Rename to name them.', 5000);
+  syncSoon(500);
+  await showLibrary();
 }
 
 const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '-');
@@ -846,7 +902,7 @@ async function rowMenu(doc, anchor) {
   const clean = await cleanupItems(doc, null, 0);
   popMenu(anchor, [
     { label: 'Open', icon: 'file', action: () => openPiece(doc) },
-    { label: 'Rename', icon: 'rename', action: () => rename(doc) },
+    { label: 'Name and composer…', icon: 'rename', action: () => rename(doc) },
     { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
     { label: 'Add to a program…', icon: 'listPlus', action: async () => { if (await addToProgram(doc)) syncSoon(800); } },
     doc.kind === 'pdf' ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, null, anchor) } : undefined,
@@ -876,7 +932,7 @@ async function pieceMenu(doc, anchor, v) {
     null,
     shareItem(() => sharePiece(doc)),
     { label: 'Export PDF with markings', icon: 'share', action: () => exportMarked(doc, true) },
-    { label: 'Rename', icon: 'rename', action: () => rename(doc, v) },
+    { label: 'Name and composer…', icon: 'rename', action: () => rename(doc, v) },
     { label: 'Move to folder…', icon: 'folderInput', action: () => movePieceToFolder(doc) },
     isPdf ? { label: 'Add pages…', icon: 'plus', action: () => addPages(doc, v, anchor) } : undefined,
     ...clean,
