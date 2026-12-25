@@ -11,6 +11,7 @@ export function currentFolder() { return localStorage.getItem(LS_FOLDER) || null
 export function setCurrentFolder(id) { if (id) localStorage.setItem(LS_FOLDER, id); else localStorage.removeItem(LS_FOLDER); }
 let namesOfferHidden = false; // "Not now" lasts until the app is opened again
 export function setLibraryView(v) { localStorage.setItem(LS_VIEW, v); }
+export function libraryView() { return localStorage.getItem(LS_VIEW) || 'music'; }
 
 // Path of folders from the top down to `id`.
 export function folderPath(folders, id) {
@@ -70,8 +71,8 @@ export async function renderLibrary(root, h) {
   function rail() {
     // (filter: buttons that don't apply here are null, and the DOM would print "null")
     left.replaceChildren(...[
-      railBtn('library', 'Library', () => { view = 'music'; setLibraryView(view); rail(); draw(); }, { class: view === 'music' ? 'active' : '' }),
-      railBtn('listMusic', 'Programs', () => { view = 'programs'; setLibraryView(view); rail(); draw(); }, { class: view === 'programs' ? 'active' : '' }),
+      railBtn('library', 'Library', () => { view = 'music'; setLibraryView(view); rail(); draw(); h.onNav && h.onNav(); }, { class: view === 'music' ? 'active' : '' }),
+      railBtn('listMusic', 'Programs', () => { view = 'programs'; setLibraryView(view); rail(); draw(); h.onNav && h.onNav(); }, { class: view === 'programs' ? 'active' : '' }),
       el('div', { class: 'rail-gap' }),
       ...(view === 'music' ? [
         folder ? railBtn('up', 'Up a folder', () => openFolder(folderPath(folders, folder).slice(-2, -1)[0]?.id || null)) : null,
@@ -104,6 +105,7 @@ export async function renderLibrary(root, h) {
     rail();
     draw();
     main.scrollTop = 0;
+    h.onNav && h.onNav();
   }
 
   const head = el('header', { class: 'lib-head' });

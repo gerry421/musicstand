@@ -47,6 +47,7 @@ export async function renderScore(source, { pageFormat = 'Letter_P' } = {}) {
     await osmd.load(source);
     osmd.render();
     const title = (osmd.Sheet && (osmd.Sheet.TitleString || osmd.Sheet.Title?.text)) || '';
+    const composer = (osmd.Sheet && (osmd.Sheet.ComposerString || osmd.Sheet.Composer?.text)) || '';
     const svgs = [...host.querySelectorAll('svg')];
     if (!svgs.length) throw new Error('Nothing was drawn for this score');
     const ser = new XMLSerializer();
@@ -66,7 +67,7 @@ export async function renderScore(source, { pageFormat = 'Letter_P' } = {}) {
       pages.push(text);
       sizes.push({ w: Math.round(w), h: Math.round(h) });
     }
-    return { pages, sizes, title: String(title).trim() };
+    return { pages, sizes, title: String(title).trim(), composer: String(composer).trim() };
   } finally {
     host.remove();
   }

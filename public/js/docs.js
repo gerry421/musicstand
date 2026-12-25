@@ -24,7 +24,7 @@ export function detectType(file) {
   return null;
 }
 
-const baseName = (name) => (name || 'Untitled').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || 'Untitled';
+export const baseName = (name) => (name || 'Untitled').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || 'Untitled';
 
 function newDoc(fields) {
   const now = Date.now();
@@ -211,6 +211,7 @@ export async function importScore(file, srcType) {
   } else source = await file.text();
   const r = await renderScore(source);
   if (r.title && srcType !== 'midi') doc.title = r.title;
+  if (r.composer) doc.composer = r.composer;
   doc.pageCount = r.pages.length;
   doc.pages = r.sizes;
   await store.putBlob(doc.id + ':src', new Blob([await file.arrayBuffer()], { type: file.type || 'application/octet-stream' }));

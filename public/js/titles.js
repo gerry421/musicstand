@@ -1,7 +1,7 @@
 // Name a piece from its first page: the title (and the composer, when it's
 // there) printed at the top. A PDF made on a computer has its words in it and
 // is read directly; a scan (like "EPSON001.pdf") is read with OCR, on the device.
-import { getPdf } from './docs.js';
+import { getPdf, baseName } from './docs.js';
 
 // Names that say nothing about the music: scanners, cameras, phones, dates.
 const GENERIC = /^(epson|scan|scanned|scanner|scansnap|scan ?\d+|img|image|images|dsc|dscn|dcim|pxl|photo|picture|pic|document|doc|untitled|page|pages|file|new|cam ?scanner|adobe ?scan|genius ?scan|scanned music|scanned document|sheet ?music|music|copy|print|printout|pdf|brother|canon|hp|xerox|ricoh|sharp|lexmark|kodak|fujitsu|konica|kyocera|samsung|whatsapp image|screenshot|screen shot)[\s_\-#.()]*\d*[\s_\-#.()]*\d*$/i;
@@ -220,4 +220,28 @@ export async function nameFromPages(docs, { onProgress = () => {}, rename = (d) 
     if (touched) { d.updated = Date.now(); if (save) await save(d); changed.push(d); }
   }
   return changed;
+}
+
+// What to call each newly imported piece: the title and composer printed on its
+// first page (or written in a MusicXML/MIDI file); otherwise the file name.
+// how: 'page' | 'file' | 'none'
+export async function suggestNames(docs, onProgress = () => {}) {
+  const out = [];
+  let i = 0;
+  for (const d of docs) {
+    i++;
+    onProgress(i, docs.length, d);
+    const fileName = baseName(d.srcName || d.title);
+    if (d.kind === 'pdf') {
+      let r = { title: '', composer: '' };
+      try { r = await readTitle(d); } catch (e) { console.warn('title reading failed', d.title, e); }
+      // a title saved inside the PDF (not a scanner's) is the next best thing
+      const fallback = !isGenericName(d.title) && d.title !== fileName ? d.title : fileName;
+      out.push({ doc: d, title: r.title || fallback, composer: r.composer || d.composer || '', how: r.title ? 'page' : 'none', fileName });
+    } else {
+      const fromFile = d.title && d.title !== fileName;
+      out.push({ doc: d, title: d.title || fileName, composer: d.composer || '', how: fromFile || d.composer ? 'file' : 'none', fileName });
+    }
+  }
+  return out;
 }

@@ -735,3 +735,14 @@ h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
 .name-offer p { flex: 1 1 280px; margin: 0; font-size: 16px; }
 .form-col { display: flex; flex-direction: column; gap: 12px; }
 .form-col .mbtn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Check the names, after importing */
+.name-list { display: flex; flex-direction: column; gap: 12px; }
+.name-row { display: flex; gap: 16px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-btn, 14px); background: var(--surface-2); }
+.name-row.not-found { border-style: dashed; }
+.name-thumb { flex: none; width: 72px; height: 94px; object-fit: cover; object-position: top; border-radius: 6px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.name-fields { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.name-note { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+.name-note .ic { width: 18px; height: 18px; flex: none; color: var(--accent-text, var(--accent)); }
+.name-row.not-found .name-note { color: var(--text); }
+@media (max-width: 520px) { .name-thumb { width: 48px; height: 62px; } }

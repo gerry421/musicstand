@@ -2,11 +2,11 @@
 // them together.
 import * as store from './store.js';
 import { api, getSession, setSession, profileKey, defaultServer, STATIC_HOST } from './api.js';
-import { renderLibrary, setSyncState, currentFolder, setCurrentFolder, setLibraryView, folderPath } from './library.js';
+import { renderLibrary, setSyncState, currentFolder, setCurrentFolder, setLibraryView, folderPath, libraryView } from './library.js';
 import { Viewer } from './viewer.js';
 import { openScanner } from './scanner.js';
 import { importFiles, importImagePages, deletePieceLocal, ACCEPT, detectType } from './docs.js';
-import { readTitle, readTitleFromImage, nameFromPages, isGenericName } from './titles.js';
+import { readTitle, readTitleFromImage, nameFromPages, isGenericName, suggestNames } from './titles.js';
 import { pagesPdf, exportPdf, exportProgram, appendImages, appendPdf, rotatePage, deletePage, movePage, cleanupInfo, restoreOriginalPages } from './pdftools.js';
 import { openCleanup } from './cleanup.js';
 import { shareDialog, pieceFile, putSharedCopy, pickFromDrive, pickerAvailable, adoptDriveFile } from './driveshare.js';
@@ -18,7 +18,7 @@ import { driveAvailable, startGoogleSignIn, takeGoogleRedirect, whoAmI } from '.
 import { initHelp, openHelp, runTopic, welcomeCard, welcomeHidden } from './help.js';
 import { el, icon, toast, ask, modal, confirmBox, choose, busy, pickFiles, shareOrDownload, popMenu, closePop, uid, asIs, startTitleCase } from './ui.js';
 
-export const VERSION = '1.12.0';
+export const VERSION = '1.13.0';
 const app = document.getElementById('app');
 let viewer = null;
 let session = null;
@@ -240,6 +240,56 @@ const settingsArgs = (refresh) => ({
   onCopied: () => { if (!session.local) syncSoon(300); showLibrary(); },
 });
 
+// ---- Back and Forward (browser buttons, mouse buttons, Alt+arrows) ----
+// Each screen is an entry in the browser's history, so Back goes to the
+// previous screen in MusicStand (a piece back to the library, a folder back
+// to the one above) instead of leaving the app.
+let navFromHistory = false;
+let openDocId = null;
+function routeNow() {
+  if (screen === 'viewer' && viewer) return viewer.program ? { s: 'play', id: viewer.program.id } : { s: 'piece', id: openDocId };
+  if (screen === 'program' && editingProgram) return { s: 'program', id: editingProgram.id };
+  return { s: 'library', folder: currentFolder() || null, view: libraryView() };
+}
+const routeKey = (r) => (r ? JSON.stringify({ s: r.s, id: r.id || null, folder: r.folder || null, view: r.view || null }) : '');
+function noteRoute() {
+  if (!session) return;
+  const r = { ms: 1, ...routeNow() };
+  const cur = history.state && history.state.ms ? history.state : null;
+  try {
+    if (navFromHistory || !cur) history.replaceState({ ...r, prev: cur ? cur.prev : null }, '');
+    else if (routeKey(cur) !== routeKey(r)) history.pushState({ ...r, prev: routeKey(cur) }, '');
+  } catch {}
+}
+// The app's own Back buttons: step back through history when the screen
+// before this one is where Back is going anyway, so Forward works afterwards.
+function backTo(target, fallback) {
+  const cur = history.state;
+  if (cur && cur.ms && cur.prev && cur.prev === routeKey(target)) history.back();
+  else fallback();
+}
+const libraryRoute = () => ({ s: 'library', folder: currentFolder() || null, view: libraryView() });
+window.addEventListener('popstate', async (e) => {
+  const r = e.state;
+  if (!r || !r.ms || !session) return;
+  closePop();
+  document.querySelectorAll('.modal-back').forEach((m) => m._close && m._close(undefined));
+  navFromHistory = true;
+  try {
+    if (viewer) { const v = viewer; viewer = null; v.hooks.onClose = () => {}; await v.close(); }
+    if (r.s === 'piece') {
+      const d = await store.getDoc(r.id);
+      if (d && !d.deleted) { await openPiece(d); return; }
+    } else if (r.s === 'play' || r.s === 'program') {
+      const p = await store.getRec('programs', r.id);
+      if (p && !p.deleted) { await (r.s === 'play' ? playProgram(p) : openProgramEditor(p)); return; }
+    }
+    setCurrentFolder(r.folder || null);
+    setLibraryView(r.view === 'programs' ? 'programs' : 'music');
+    await showLibrary();
+  } finally { navFromHistory = false; }
+});
+
 async function showLibrary() {
   closePop();
   screen = 'library';
@@ -281,7 +331,9 @@ async function showLibrary() {
     welcome: () => (welcomeHidden() ? null : welcomeCard()),
     onNameFromPages: nameExisting,
     isGenericName,
+    onNav: noteRoute,
   });
+  noteRoute();
 }
 
 // ---- Help & How-To: what the demonstrations need from the app ----
@@ -338,7 +390,9 @@ function viewerHooks() {
   return {
     onClose: () => {
       viewer = null;
-      if (editingProgram) openProgramEditor(editingProgram); else showLibrary();
+      const prog = editingProgram;
+      if (prog) backTo({ s: 'program', id: prog.id }, () => openProgramEditor(prog));
+      else backTo(libraryRoute(), showLibrary);
     },
     onAnnChange: () => syncSoon(),
     pageMenu: (v, anchor) => pieceMenu(v.curDoc(), anchor, v),
@@ -351,8 +405,9 @@ async function openPiece(doc) {
   screen = 'viewer';
   editingProgram = null;
   store.kvSet('opened:' + doc.id, Date.now());
+  openDocId = doc.id;
   viewer = new Viewer(app, { doc }, viewerHooks());
-  try { await viewer.init(); } catch (e) { console.error(e); toast('Could not open: ' + e.message); viewer = null; showLibrary(); }
+  try { await viewer.init(); noteRoute(); } catch (e) { console.error(e); toast('Could not open: ' + e.message); viewer = null; showLibrary(); }
 }
 
 async function playProgram(prog, startItem = 0) {
@@ -366,6 +421,7 @@ async function playProgram(prog, startItem = 0) {
   viewer = new Viewer(app, { program: prog, docs }, viewerHooks());
   try {
     await viewer.init();
+    noteRoute();
     if (startItem > 0) {
       const i = viewer.seq.findIndex((e) => e.item >= startItem);
       if (i >= 0) viewer.goTo(i);
@@ -379,11 +435,12 @@ async function openProgramEditor(prog) {
   editingProgram = prog;
   setLibraryView('programs');
   await renderProgramEditor(app, prog, {
-    onBack: () => { editingProgram = null; showLibrary(); },
+    onBack: () => { editingProgram = null; setLibraryView('programs'); backTo(libraryRoute(), showLibrary); },
     onPlay: playProgram,
     onMenu: (p, anchor) => programRowMenu(p, anchor, true),
     onChanged: () => syncSoon(),
   });
+  noteRoute();
 }
 
 async function signOut(wipe) {
@@ -453,7 +510,7 @@ async function importFromDriveMusic(folder) {
         try { await adoptDriveFile(session, driveIds.get(f), d.id); } catch (e) { console.warn('adopt failed', e); }
       }
     }
-    try { await nameImported(added, b); } catch (e) { console.warn('naming failed', e); }
+    try { await checkNames(added, b); } catch (e) { console.warn('naming failed', e); }
   } finally { b.done(); }
   if (errors.length) await modal({ title: added.length ? 'Some files weren’t added' : 'Nothing was added', body: el('ul', {}, errors.map((p) => el('li', {}, p))), buttons: [{ label: 'OK', class: 'primary' }] });
   if (added.length) toast(`Added ${added.length} piece${added.length > 1 ? 's' : ''}`);
@@ -467,7 +524,7 @@ async function importPicked(files, folder, earlier = []) {
   try {
     const { docs, errors } = await importFiles(files.filter((f) => detectType(f)), (m) => b.set(m));
     await placeInFolder(docs, folder);
-    try { await nameImported(docs, b); } catch (e) { console.warn('naming failed', e); }
+    try { await checkNames(docs, b); } catch (e) { console.warn('naming failed', e); }
     b.done();
     const problems = [...earlier, ...errors, ...unknown.map((f) => `${f.name}: not a supported file type`)];
     if (problems.length) await modal({ title: 'Some files could not be imported', body: el('ul', {}, problems.map((p) => el('li', {}, p))), buttons: [{ label: 'OK', class: 'primary' }] });
@@ -486,13 +543,13 @@ function scanFlow(folder = currentFolder()) {
     const rb = busy('Reading the title…');
     try { found = await Promise.race([readTitleFromImage(pages[0].blob), new Promise((r) => setTimeout(() => r(found), 25000))]); } catch (e) { console.warn(e); }
     rb.done();
-    const title = (await ask(found.title ? 'Name this piece (read from the page)' : 'Name this piece', found.title || '', { placeholder: 'e.g. Meditation from Thaïs', okLabel: 'Save' })) || 'Scanned music';
     const b = busy('Saving PDF…');
     try {
-      const doc = await importImagePages(pages, title.trim() || 'Scanned music');
+      const doc = await importImagePages(pages, found.title || 'Scanned music');
       if (found.composer) { doc.composer = found.composer; await store.putDoc(doc); }
       await placeInFolder([doc], folder);
       b.done();
+      await reviewNames([{ doc, title: found.title, composer: found.composer || '', how: found.title ? 'page' : 'none', fileName: '' }]);
       syncSoon(500);
       await showLibrary();
       openPiece(doc);
@@ -617,6 +674,56 @@ async function nameImported(docs, b) {
     onProgress: (i, n, d) => b && b.set(n > 1 ? `Reading titles… ${i} of ${n}` : 'Reading the title…'),
     save: (d) => store.putDoc(d),
   });
+}
+
+// After any import: show what was read from each piece (or that nothing was
+// found and the file name is suggested), and let it be fixed before saving.
+async function checkNames(docs, b) {
+  if (!docs.length) return;
+  const sugs = await suggestNames(docs, (i, n) => b && b.set(n > 1 ? `Reading titles… ${i} of ${n}` : 'Reading the title…'));
+  b && b.done();
+  return reviewNames(sugs);
+}
+async function reviewNames(sugs) {
+  if (!sugs.length) return;
+  const urls = [];
+  const rows = await Promise.all(sugs.map(async (sg) => {
+    const t = el('input', { class: 'field', value: sg.title, placeholder: 'Title', 'aria-label': 'Title' });
+    const c = el('input', { class: 'field', value: sg.composer, placeholder: 'Composer (optional)', 'aria-label': 'Composer' });
+    const note = sg.how === 'page' ? 'Read from the top of the first page'
+      : sg.how === 'file' ? 'From the music file'
+      : sg.fileName ? `Couldn’t find a title on the page, so this is the file name` : 'Couldn’t find a title on the page. Type a name.';
+    const tb = await store.getBlob(sg.doc.id + ':thumb').catch(() => null);
+    const url = tb ? URL.createObjectURL(tb) : null; if (url) urls.push(url);
+    const node = el('div', { class: 'name-row' + (sg.how === 'none' ? ' not-found' : '') },
+      url ? el('img', { class: 'name-thumb', src: url, alt: '' }) : el('div', { class: 'name-thumb' }),
+      el('div', { class: 'name-fields' },
+        el('div', { class: 'name-note' }, icon(sg.how === 'none' ? 'help' : 'check'), el('span', { 'data-asis': '' }, note)),
+        el('label', { class: 'field-label' }, 'Title', t),
+        el('label', { class: 'field-label' }, 'Composer', c)));
+    return { sg, t, c, node };
+  }));
+  const found = sugs.filter((x) => x.how !== 'none').length;
+  const intro = sugs.length === 1
+    ? (found ? 'Here’s what MusicStand read from the music. Fix anything that’s wrong, then Save.' : 'MusicStand couldn’t find a title printed on the music. Check the name, then Save.')
+    : `MusicStand read ${found} of ${sugs.length} titles from the music. Fix anything that’s wrong, then Save.`;
+  const ok = await modal({
+    title: sugs.length > 1 ? 'Check the names' : 'Check the name',
+    wide: sugs.length > 1,
+    noFocus: true,
+    body: el('div', { class: 'name-list' }, el('p', { class: 'hint' }, intro), rows.map((r) => r.node)),
+    buttons: [{ label: 'Leave as they are', class: 'secondary', value: false }, { label: 'Save', class: 'primary', value: true }],
+  });
+  urls.forEach((u) => URL.revokeObjectURL(u));
+  if (!ok) return;
+  for (const r of rows) {
+    const d = r.sg.doc;
+    const title = r.t.value.trim() || r.sg.fileName || d.title;
+    const composer = r.c.value.trim();
+    if (title === d.title && composer === (d.composer || '')) continue;
+    d.title = title; d.composer = composer; d.updated = Date.now();
+    await store.putDoc(d);
+  }
 }
 
 // For pieces already in the library with scanner names.

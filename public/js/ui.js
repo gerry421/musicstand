@@ -98,7 +98,7 @@ export function toast(msg, ms = 2600) {
 
 // Modal sheet. Buttons sit along the bottom corners (left = cancel, right = OK)
 // which are the easiest places to reach.
-export function modal({ title, body, buttons = [], onClose, wide = false }) {
+export function modal({ title, body, buttons = [], onClose, wide = false, noFocus = false }) {
   return new Promise((resolve) => {
     const back = el('div', { class: 'modal-back' });
     const box = el('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' });
@@ -119,7 +119,7 @@ export function modal({ title, body, buttons = [], onClose, wide = false }) {
     back.addEventListener('click', (e) => { if (e.target === back) close(undefined); });
     document.body.append(back);
     const first = box.querySelector('input,select,textarea');
-    if (first) setTimeout(() => first.focus(), 50);
+    if (first && !noFocus) setTimeout(() => first.focus(), 50);
     back._close = close;
   });
 }
